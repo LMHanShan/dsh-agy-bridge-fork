@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { AcpClient, prompt, runAgy, textBlock } from './acp.js';
-import { MODES, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelRoute, parseModels, parseQuota, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
+import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummary, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelRoute, parseModels, parseQuota, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
 
 const abortFinish = () => ({ kind: 'aborted', failure: { code: 'ABORTED', message: 'agy request cancelled' } });
 const errorFinish = (code, message) => ({ kind: 'error', failure: { code, message } });
@@ -349,7 +349,16 @@ export class AgyAdapter {
       // Each run of thought, tool activity, or answer text becomes its own block, in arrival order.
       let kind;
       let index = -1;
-      const open = next => { if (kind !== next) { kind = next; index += 1; return true; } return false; };
+      const links = new LinkFixer();
+      const flushAnswer = () => {
+        const text = links.flush();
+        if (text) { reply += text; emit({ type: 'text-delta', index, text }); }
+      };
+      const open = next => {
+        if (kind === next) return false;
+        if (kind === 'answer') flushAnswer();
+        kind = next; index += 1; return true;
+      };
       const reasoning = text => { output = true; open('thought'); emit({ type: 'reasoning-delta', index, text }); };
       const toolNote = text => {
         output = true;
@@ -359,6 +368,11 @@ export class AgyAdapter {
       const brief = value => {
         const line = String(value ?? '').split('\n')[0].trim();
         return line.length > 160 ? `${line.slice(0, 160)}…` : line;
+      };
+      // agy's own task list goes into DSH's: a todo/write snapshot on the owning agent's session.
+      const syncTodos = todos => {
+        if (auxiliary || typeof agent?.session?.append !== 'function') return false;
+        try { agent.session.append('todo/write', { todos }); return true; } catch { return false; }
       };
       let contextUsed;
       const interrupt = new AbortController();
@@ -385,7 +399,11 @@ export class AgyAdapter {
             if (update.content?.type !== 'text' || !update.content.text) return;
             const { text } = update.content;
             output = true;
-            if (type === 'agent_message_chunk') { reply += text; open('answer'); emit({ type: 'text-delta', index, text }); }
+            if (type === 'agent_message_chunk') {
+              open('answer');
+              const fixed = links.push(text);
+              if (fixed) { reply += fixed; emit({ type: 'text-delta', index, text: fixed }); }
+            }
             else reasoning(text);
           }
           if (type === 'tool_call' || type === 'tool_call_update') {
@@ -395,11 +413,16 @@ export class AgyAdapter {
             if (type === 'tool_call' || status && status !== before.status) {
               // A tool-only response is still a successful response when display is disabled.
               output = true;
+              const call = { ...before, ...update };
+              const todos = type === 'tool_call' ? stepsToTodos(call) : undefined;
+              const synced = todos ? syncTodos(todos) : false;
               if (showToolActivity) {
-                const title = update.title ?? before.title ?? update.name ?? before.name ?? toolCallId;
+                const exitCode = call.rawOutput?.exit_code;
                 // One line per tool; progress states only matter when something went wrong.
-                if (type === 'tool_call') toolNote(`- \`${brief(title)}\``);
-                else if (status === 'failed' || status === 'cancelled') toolNote(`- ✗ ${status === 'failed' ? '失败' : '已取消'}：\`${brief(title)}\``);
+                if (todos) toolNote(synced ? `- ${todoSummary(todos)}` : describeSteps(call));
+                else if (type === 'tool_call') toolNote(`- ${describeTool(call)}`);
+                else if (status === 'failed' || status === 'cancelled') toolNote(`- ✗ ${status === 'failed' ? '失败' : '已取消'}：${describeTool(call)}`);
+                else if (status === 'completed' && Number.isFinite(exitCode) && exitCode !== 0) toolNote(`- ✗ 退出码 ${exitCode}：${describeTool(call)}`);
               }
             }
           }
@@ -414,7 +437,8 @@ export class AgyAdapter {
             const decision = await this.ask(auxiliary ? undefined : agent, { title, detail, options, toolName: upstream.name }, permissionSignal);
             if (permissionSignal.aborted) return { outcome: 'cancelled' };
             if (decision) {
-              if (decision.notice) toolNote(`- ${decision.notice}`);
+              // With tool lines shown, an auto-allow notice only repeats the line above it.
+              if (decision.notice && !(decision.auto && showToolActivity)) toolNote(`- ${decision.notice}`);
               return decision.response;
             }
           } catch {
@@ -426,6 +450,7 @@ export class AgyAdapter {
           })(); } finally { turn.asking -= 1; }
         },
       });
+      flushAnswer();
       const interrupted = interrupt.signal.aborted && !signal.aborted && result.stopReason === 'cancelled';
       if (interrupted) toolNote('- ↯ 已被新消息打断');
       const usage = tokenUsage(result.usage, contextUsed);

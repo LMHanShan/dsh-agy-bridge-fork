@@ -73,7 +73,7 @@ export function createPermissionBridge(ctx, timeoutMs = 120_000) {
         && presets.resolve('danger-full-access').approval === 'never') {
         // Native "never" means deny inside DSH's SDK; an explicit Full access
         // preset expresses the user's choice for this external bridge only.
-        return { response: { outcome: 'selected', optionId: once.optionId }, notice: `全权限预设：已自动允许 ${title}` };
+        return { response: { outcome: 'selected', optionId: once.optionId }, notice: `全权限预设：已自动允许 ${title}`, auto: true };
       }
       if (approval) {
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);

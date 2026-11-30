@@ -10,13 +10,7 @@ Model usage and quota belong to your own agy account. agy manages its tools, wor
 
 1. Install the official Antigravity CLI and run `agy --version`. If necessary, run `agy` or `agy acp --login` to sign in directly through the CLI.
 2. Download or clone this repository. In DSH, open **Plugins → Add plugin**, select the local `dsh-agy-bridge` directory, and follow the refresh or restart prompt. No build or install scripts are needed.
-3. Start a conversation, preferably in an empty test workspace. Select **Google Antigravity CLI → Gemini 3.8 Flash**, set the thinking level to **Low**, and ask for only `OK`, without tools.
-
-### Upgrade from `@local/dsh-agy`
-
-Remove `@local/dsh-agy` in DSH **Plugins**, then add the new local directory. If you plan to rename the directory, remove the old local install first so its link does not break. Do not enable both versions: they use the same provider ID, `agy`, so existing conversations and model selections do not need to be rewritten.
-
-On first startup, if `$DSH_HOME/dsh-agy-bridge/` does not exist and `$DSH_HOME/dsh-agy/` does, the bridge copies any `settings.json` and `sessions.json` from the old directory. It leaves the original files intact. If the new directory already exists, the bridge neither overwrites nor fills it from the old one. When unset, `DSH_HOME` defaults to `~/.dsh`. The old `{executable}` settings format still works. Restart DSH and refresh any open Web page after applying the upgrade.
+3. Start a conversation, preferably in an empty test workspace. Select **Google Antigravity CLI → agy-Gemini 3.8 Flash**, set the thinking level to **Low**, and ask for only `OK`, without tools.
 
 ## Use
 
@@ -26,7 +20,7 @@ On first startup, if `$DSH_HOME/dsh-agy-bridge/` does not exist and `$DSH_HOME/d
 - In **Settings → Antigravity CLI**, version, quota, and models refresh independently. The settings and last successful readings can be shown before a refresh completes. Sign-in status is based on the result of `/usage`.
 - **Model visibility** defaults to all models shown. You can hide a family without changing an existing session. Keep at least one visible; **Select all (reset)** followed by Save restores the full list.
 - Models appear in the picker as `agy-` plus the original name (for example `agy-Gemini 4 Neon`); internal model IDs are unchanged.
-- agy's thoughts, tool calls, and answer stream as separate blocks in order. Each tool takes one line (only the first line of a multi-line command); only failures or cancellations get an extra note.
+- agy's thoughts, tool calls, and answer stream as separate blocks in order. Each tool takes one line: file reads, writes, and edits show as clickable absolute-path links, commands show the command line (first line only), and agy's task list (`update_steps`) shows as a checklist; only failures, cancellations, or a non-zero exit code get an extra note. `file://` links and paths with spaces in agy's answers are rewritten so DSH can open them.
 - The bundle adds an **Antigravity CLI** agent mode with no DSH prompt, tools, or instruction files. Global plugins such as hooks still apply; pick it manually when using an agy model.
 - With an agy model or the Antigravity CLI mode, a quota strip above the composer shows the remaining 5-hour and weekly quota (Gemini and Claude/GPT, with reset time on hover). It refreshes after each reply and has a manual refresh button.
 - Input, cache, output, and thought tokens come from agy's usage report, and context usage from agy's `usage_update`. In tool turns agy sums every step, so input and cache are scaled to the real context size to keep the context ring in line with the CLI; output tokens are never scaled.

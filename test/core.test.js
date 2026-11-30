@@ -3,7 +3,7 @@ import test from 'node:test';
 import { addUsage, frameReader } from '../acp.js';
 import { AgyAdapter, normalizeSettings } from '../adapter.js';
 import { createPermissionBridge } from '../permission.js';
-import { elicitationQuestions, elicitationResult, failureOf, modelRoute, parseModels, parseQuota, planPrompt, renderHistory, tokenUsage, validateHiddenModels } from '../model.js';
+import { LinkFixer, describeSteps, describeTool, elicitationQuestions, elicitationResult, failureOf, modelRoute, parseModels, parseQuota, planPrompt, renderHistory, tokenUsage, validateHiddenModels } from '../model.js';
 
 const message = (id, role, text, kind = role) => ({ id, role, source: { kind }, content: [{ type: 'text', text }] });
 const user = (id, text, kind) => message(id, 'user', text, kind);
@@ -84,7 +84,7 @@ test('settings migrate the old format and reject hiding the last model', () => {
   assert.throws(() => validateHiddenModels(models, ['removed-family']), /刷新/);
 });
 
-for (const [showToolActivity, fullAccess] of [[true, false], [false, false], [false, true]]) test(`ACP dispatch preserves permission notices (tool activity=${showToolActivity}, full access=${fullAccess})`, async () => {
+for (const [showToolActivity, fullAccess] of [[true, false], [false, false], [false, true], [true, true]]) test(`ACP dispatch preserves permission notices (tool activity=${showToolActivity}, full access=${fullAccess})`, async () => {
   const ask = createPermissionBridge({ on() {}, get: key => key === 'permissionPresets' && fullAccess ? {
     current: () => 'danger-full-access', resolve: () => ({ approval: 'never' }),
   } : undefined });
@@ -119,7 +119,9 @@ for (const [showToolActivity, fullAccess] of [[true, false], [false, false], [fa
   }));
   assert.deepEqual(calls[0], ['session/set_model', { sessionId: 'temp', modelId: 'gemini-4-neon-medium' }]);
   assert.equal(chunks.some(chunk => chunk.text?.includes('- `Test tool`')), showToolActivity);
-  assert.ok(chunks.some(chunk => chunk.text?.includes(fullAccess ? '全权限预设：已自动允许 Test tool' : 'agy 请求权限')));
+  // With tool lines shown, the auto-allow notice would only repeat the line above it.
+  const noticed = chunks.some(chunk => chunk.text?.includes(fullAccess ? '全权限预设：已自动允许 Test tool' : 'agy 请求权限'));
+  assert.equal(noticed, !(fullAccess && showToolActivity));
   assert.equal(chunks.at(-1).reason.kind, 'stop');
 });
 
@@ -328,4 +330,66 @@ test('agy questions map to DSH question cards and back to form content', () => {
     { action: 'accept', content: { q1: ['1', '2'], q2_other: 'later' } });
   assert.deepEqual(elicitationResult({ answers: [{ id: 'q1', selected: [] }] }, form), { action: 'decline' });
   assert.equal(elicitationQuestions({ requestedSchema: { properties: {} } }), undefined);
+});
+
+test('file:// and spaced paths become DSH-clickable links, even when split across chunks', () => {
+  const whole = 'a [x](file:///Users/logic/a%20b/c.png) b [y](/Users/l/Git Bash/d.md) c [z](https://e.com/f) d [w](file:///u/n.md#L3) [q](./r.md)';
+  const want = 'a [x](</Users/logic/a b/c.png>) b [y](</Users/l/Git Bash/d.md>) c [z](https://e.com/f) d [w](/u/n.md#L3) [q](./r.md)';
+  for (const size of [1, 3, 7, whole.length]) {
+    const fixer = new LinkFixer();
+    let out = '';
+    for (let i = 0; i < whole.length; i += size) out += fixer.push(whole.slice(i, i + size));
+    out += fixer.flush();
+    assert.equal(out, want, `chunk size ${size}`);
+  }
+  const open = new LinkFixer();
+  assert.equal(open.push('see [x](file:///a'), 'see [x');
+  assert.equal(open.flush(), '](file:///a');
+  assert.equal(new LinkFixer().push('arr[0](1\nnext'), 'arr[0](1\nnext');
+});
+
+test('agy update_steps is written to DSH as a todo/write snapshot, falling back to a checklist', async () => {
+  for (const writable of [true, false]) {
+    const written = [];
+    const agent = { id: 'test', session: writable ? { header: {}, append: (type, data) => written.push([type, data]) } : { header: {} } };
+    const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, ask: async () => undefined,
+      getAgent: () => agent, cwdOf: () => '.' });
+    adapter.save = async () => {};
+    adapter.modelCache = models;
+    const steps = [{ status: 'done', title: 'a' }, { status: 'in_progress', title: 'a' }, { status: 'weird', title: ' ' }];
+    const client = {
+      onPermission: new Map(), onElicit: new Map(), subscribe(_id, listener) { this.update = listener; return () => {}; },
+      async request(method) {
+        if (method === 'session/prompt') {
+          this.update({ sessionUpdate: 'tool_call', toolCallId: 't', name: 'update_steps', kind: 'other', title: 'Run update_steps', status: 'in_progress', rawInput: { steps } });
+          this.update({ sessionUpdate: 'tool_call_update', toolCallId: 't', name: 'update_steps', kind: 'other', status: 'completed', rawInput: { steps } });
+          return { stopReason: 'end_turn' };
+        }
+        return {};
+      },
+    };
+    adapter.acquire = async () => client;
+    adapter.open = async () => ({ id: 'temp' });
+    adapter.close = async () => {};
+    const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+    const chunks = await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', reasoningEffort: 'medium', sessionId: 'test', messages: [user('u', 'x')] }));
+    const text = chunks.map(chunk => chunk.text ?? '').join('');
+    if (writable) {
+      assert.deepEqual(written, [['todo/write', { todos: [{ content: 'a', status: 'completed' }, { content: 'a (2)', status: 'in_progress' }, { content: '步骤 3', status: 'pending' }] }]]);
+      assert.match(text, /任务清单已同步到 DSH 任务栏（1\/3 已完成，进行中：a \(2\)）/);
+    } else {
+      assert.match(text, /- 任务清单\n  - \[x\] a\n  - \[ \] ▶ a \(2\)/);
+    }
+  }
+});
+
+test('tool lines link files by absolute path, show commands, and render update_steps as a checklist', () => {
+  assert.equal(describeTool({ kind: 'read', title: 'File ../../x/a.py', locations: [{ path: '/Users/l/Git Bash/a.py' }] }), '读取 [a.py](</Users/l/Git Bash/a.py>)');
+  assert.equal(describeTool({ kind: 'edit', name: 'write_file', locations: [{ path: '/tmp/b.txt' }] }), '写入 [b.txt](/tmp/b.txt)');
+  assert.equal(describeTool({ kind: 'edit', name: 'replace_file_content', locations: [{ path: '/tmp/b.txt' }] }), '修改 [b.txt](/tmp/b.txt)');
+  assert.equal(describeTool({ kind: 'execute', title: 'ls', rawInput: { CommandLine: 'ls -la\necho `x`' } }), '`ls -la`');
+  assert.equal(describeTool({ kind: 'other', title: 'Run manage_task' }), '`Run manage_task`');
+  assert.equal(describeSteps({ name: 'update_steps', rawInput: { steps: [{ status: 'completed', title: 'a' }, { status: 'in_progress', title: 'b' }, { status: 'pending', title: 'c' }] } }),
+    '- 任务清单\n  - [x] a\n  - [ ] ▶ b\n  - [ ] c');
+  assert.equal(describeSteps({ name: 'read_file' }), undefined);
 });

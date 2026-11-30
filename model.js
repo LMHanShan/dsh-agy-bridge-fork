@@ -216,3 +216,97 @@ export function elicitationResult(answer, { fields }) {
   }
   return Object.keys(content).length ? { action: 'accept', content } : { action: 'decline' };
 }
+
+// DSH only opens markdown links whose target is a plain absolute path. agy often writes file:// URLs (ignored by DSH)
+// or paths with spaces (which break markdown), so answer text is rewritten as it streams.
+export function fixLinkTarget(target) {
+  const p = target.trim();
+  if (!/^file:\/\//i.test(p)) return /^\/(?!\/)/.test(p) && /[\s()]/.test(p) && !/[<>]/.test(p) ? `<${p}>` : target;
+  let path = p.replace(/^file:\/\/(localhost)?/i, '');
+  try { path = decodeURIComponent(path); } catch { /* keep the raw text */ }
+  if (!path.startsWith('/')) return target;
+  return /[\s()]/.test(path) && !/[<>]/.test(path) ? `<${path}>` : path;
+}
+
+export class LinkFixer {
+  pending = '';
+  push(text) { this.pending += text; return this.drain(false); }
+  flush() { return this.drain(true); }
+  drain(final) {
+    let rest = this.pending;
+    let out = '';
+    for (;;) {
+      const at = rest.indexOf('](');
+      if (at < 0) {
+        const keep = !final && rest.endsWith(']') ? 1 : 0;
+        out += rest.slice(0, rest.length - keep);
+        rest = rest.slice(rest.length - keep);
+        break;
+      }
+      out += rest.slice(0, at);
+      rest = rest.slice(at);
+      const body = rest.slice(2);
+      const angle = body.startsWith('<');
+      const end = angle ? body.indexOf('>)') : body.indexOf(')');
+      const newline = body.indexOf('\n');
+      if (newline >= 0 && (end < 0 || newline < end)) { out += ']('; rest = body; continue; }
+      if (end < 0) {
+        if (!final && body.length < 800) break;
+        out += rest;
+        rest = '';
+        break;
+      }
+      const target = angle ? body.slice(1, end) : body.slice(0, end);
+      const fixed = fixLinkTarget(target);
+      out += `](${angle && fixed === target ? `<${target}>` : fixed})`;
+      rest = body.slice(end + (angle ? 2 : 1));
+    }
+    this.pending = rest;
+    return out;
+  }
+}
+
+// One-line markdown summary of an agy tool call. Files link by absolute path (DSH opens those); commands show the command line.
+const oneLine = value => {
+  const line = String(value ?? '').split('\n')[0].trim().replaceAll('`', "'");
+  return line.length > 160 ? `${line.slice(0, 160)}…` : line;
+};
+
+export function describeTool(call = {}) {
+  const input = call.rawInput ?? call.args ?? {};
+  const file = call.locations?.[0]?.path;
+  if ((call.kind === 'read' || call.kind === 'edit') && typeof file === 'string' && file.startsWith('/')) {
+    const verb = call.kind === 'read' ? '读取' : /write|create/i.test(call.name ?? '') ? '写入' : '修改';
+    return `${verb} [${file.split('/').pop()}](${fixLinkTarget(file)})`;
+  }
+  if (call.kind === 'execute' && typeof input.CommandLine === 'string' && input.CommandLine.trim()) return `\`${oneLine(input.CommandLine)}\``;
+  return `\`${oneLine(call.title ?? call.name ?? call.toolCallId)}\``;
+}
+
+// agy's update_steps tool is its task list. DSH's own list takes {content, status} with unique, non-empty content.
+export function stepsToTodos(call = {}) {
+  const steps = (call.rawInput ?? call.args)?.steps;
+  if (call.name !== 'update_steps' || !Array.isArray(steps) || !steps.length) return undefined;
+  const seen = new Set();
+  return steps.map((step, index) => {
+    const base = String(step?.title ?? '').trim() || `步骤 ${index + 1}`;
+    let content = base;
+    for (let n = 2; seen.has(content); n += 1) content = `${base} (${n})`;
+    seen.add(content);
+    // agy reports finished steps as "done".
+    const state = String(step?.status ?? '').toLowerCase();
+    return { content, status: ['done', 'completed', 'complete'].includes(state) ? 'completed' : state === 'in_progress' ? 'in_progress' : 'pending' };
+  });
+}
+
+// The same list as a markdown checklist, for when DSH's task list cannot be written.
+export function describeSteps(call = {}) {
+  const todos = stepsToTodos(call);
+  if (!todos) return undefined;
+  return ['- 任务清单', ...todos.map(({ content, status }) => `  - [${status === 'completed' ? 'x' : ' '}] ${status === 'in_progress' ? '▶ ' : ''}${oneLine(content)}`)].join('\n');
+}
+
+export function todoSummary(todos) {
+  const active = todos.find(todo => todo.status === 'in_progress');
+  return `任务清单已同步到 DSH 任务栏（${todos.filter(todo => todo.status === 'completed').length}/${todos.length} 已完成${active ? `，进行中：${oneLine(active.content)}` : ''}）`;
+}
