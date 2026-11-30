@@ -24,6 +24,7 @@ export async function apply(ctx, config = {}) {
     cwdOf: agent => ctx.workingDirectory.get(agent.session),
     ask: createPermissionBridge(ctx),
     askUser: createQuestionBridge(ctx),
+    attachments: () => ctx.get('attachments'),
   });
   ctx.effect(() => () => adapter.dispose(), `${BRIDGE_NAME}: ACP process`);
   ctx.llm.registerAdapter(['agy'], adapter);

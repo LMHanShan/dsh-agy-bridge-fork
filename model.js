@@ -6,6 +6,8 @@ export const CONTEXT_WINDOW = 1_048_576;
 const EFFORT_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh' };
 const EFFORT_ORDER = Object.keys(EFFORT_NAMES);
 const MODEL_EFFORT = /-(low|medium|high|xhigh)$/;
+// Gemini and Claude read images; GPT-OSS is text-only.
+export const modelModalities = id => /^(gemini|claude)/.test(id) ? ['text', 'image'] : ['text'];
 
 export function parseModels(tsv) {
   const families = new Map();
@@ -49,7 +51,7 @@ export function modelRoute(families, id) {
       const reasoning = family.levels.length > 1 ? {
         efforts: family.levels.map(id => ({ id, name: EFFORT_NAMES[id] })), defaultEffort: fallback,
       } : undefined;
-      return { provider, id, name: `agy-${family.name}`, inputModalities: ['text'], context: { contextWindow: CONTEXT_WINDOW }, ...(reasoning ? { reasoning } : {}) };
+      return { provider, id, name: `agy-${family.name}`, inputModalities: modelModalities(family.id), context: { contextWindow: CONTEXT_WINDOW }, ...(reasoning ? { reasoning } : {}) };
     },
     slug(effort) {
       if (effort !== undefined && (family.levels.length < 2 || !family.levels.includes(effort))) {
@@ -165,8 +167,11 @@ export function planPrompt(messages, previous, { purpose, system, forceNew = fal
     return { reuse, cursor, text: `/${command}` };
   }
   const text = active.map(messageText).filter(t => t.trim()).join('\n\n');
-  if (!text) return { reuse, cursor, text };
-  return { reuse, cursor, text: !reuse && prior ? `[DSH conversation history]\n${prior}\n[/DSH conversation history]\n\n${text}` : text };
+  // Images attached to the new user messages travel along; images in replayed history stay text-only.
+  const images = active.flatMap(m => m.content.filter(b => b.type === 'image' && !b.offloaded).map(b => b.attachment));
+  const extra = images.length ? { images } : {};
+  if (!text) return { reuse, cursor, text, ...extra };
+  return { reuse, cursor, ...extra, text: !reuse && prior ? `[DSH conversation history]\n${prior}\n[/DSH conversation history]\n\n${text}` : text };
 }
 
 export function permissionDescription(toolCall = {}) {

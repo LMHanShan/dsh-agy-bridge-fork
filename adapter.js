@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { AcpClient, prompt, runAgy, textBlock } from './acp.js';
-import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummary, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelRoute, parseModels, parseQuota, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
+import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummary, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelModalities, modelRoute, parseModels, parseQuota, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
 
 const abortFinish = () => ({ kind: 'aborted', failure: { code: 'ABORTED', message: 'agy request cancelled' } });
 const errorFinish = (code, message) => ({ kind: 'error', failure: { code, message } });
@@ -52,7 +52,7 @@ export class AgyAdapter {
   saveQueue = Promise.resolve();
   disposed = false;
 
-  constructor({ directory, settings, records, getAgent, cwdOf, ask, askUser }) {
+  constructor({ directory, settings, records, getAgent, cwdOf, ask, askUser, attachments }) {
     this.mappingFile = path.join(directory, 'sessions.json');
     this.settings = normalizeSettings(settings);
     this.records = new Map(Object.entries(records));
@@ -60,6 +60,7 @@ export class AgyAdapter {
     this.cwdOf = cwdOf;
     this.ask = ask;
     this.askUser = askUser;
+    this.attachments = attachments;
   }
 
   binary() {
@@ -145,7 +146,7 @@ export class AgyAdapter {
   steer(id, message) {
     const turn = this.interjecting.get(id) === 'steer' && this.turns.get(id);
     const text = messageText(message).trim();
-    if (!turn || !text || !message.id || turn.asking || turn.steers.closed || turn.steered.has(message.id)) return false;
+    if (!turn || !text || message.content.some(b => b.type === 'image') || !message.id || turn.asking || turn.steers.closed || turn.steered.has(message.id)) return false;
     turn.steered.add(message.id);
     turn.note('- ↪ 新消息已并入当前回合，agy 完成手头的步骤后处理');
     turn.steers.push(turn.client.request('session/prompt', { sessionId: turn.sessionId, prompt: [textBlock(text)] }, 0).catch(() => {
@@ -174,7 +175,7 @@ export class AgyAdapter {
 
   async listModels(provider) {
     const families = await this.getModelFamilies();
-    return visibleModels(families, this.settings.hiddenModels).map(({ id, name }) => ({ provider, id, name, inputModalities: ['text'] }));
+    return visibleModels(families, this.settings.hiddenModels).map(({ id, name }) => ({ provider, id, name, inputModalities: modelModalities(id) }));
   }
 
   async resolveModel(provider, model, signal) {
@@ -190,6 +191,14 @@ export class AgyAdapter {
     signal?.throwIfAborted();
     const route = modelRoute(families, model);
     return { model: route.info(provider), stream: options => this.stream(options, route) };
+  }
+
+  // A durable DSH image becomes an ACP image block (base64), the same bytes DSH shows in the chat.
+  async imageBlock(ref, signal) {
+    const store = this.attachments?.();
+    if (!store) throw invalid('当前 DSH 没有可用的附件服务，无法把图片发给 agy。');
+    const image = await store.readImageRequest(ref, { width: ref.width, height: ref.height, maxBytes: ref.bytes }, signal);
+    return { type: 'image', data: Buffer.from(image.data).toString('base64'), mimeType: image.mediaType };
   }
 
   quota(cwd) { return runAgy(this.binary(), ['-p', '/usage'], cwd ? { cwd } : undefined).then(parseQuota); }
@@ -324,7 +333,7 @@ export class AgyAdapter {
       await this.save(key, { ...request.cursor, dirty: false, reply: undefined, steered: undefined });
       return { kind: 'stop' };
     }
-    if (!request.text) return errorFinish('INVALID_REQUEST', '没有可发送给 agy 的新用户消息；未重复执行上一轮。');
+    if (!request.text && !request.images?.length) return errorFinish('INVALID_REQUEST', '没有可发送给 agy 的新用户消息；未重复执行上一轮。');
     signal.throwIfAborted();
     const client = await this.acquire();
     let session = await this.open(client, cwd, auxiliary ? undefined : matching ? old : old ? { mode: old.mode } : undefined, request.reuse, signal);
@@ -374,11 +383,13 @@ export class AgyAdapter {
         if (auxiliary || typeof agent?.session?.append !== 'function') return false;
         try { agent.session.append('todo/write', { todos }); return true; } catch { return false; }
       };
+      const blocks = request.text ? [textBlock(request.text)] : [];
+      for (const ref of request.images ?? []) blocks.push(await this.imageBlock(ref, signal));
       let contextUsed;
       const interrupt = new AbortController();
       const turn = { client, sessionId: session.id, steers: [], steered: new Set(), asking: 0, note: toolNote };
       if (!auxiliary) { this.interrupts.set(key, interrupt); this.turns.set(key, turn); }
-      const result = await prompt(client, session.id, [textBlock(request.text)], {
+      const result = await prompt(client, session.id, blocks, {
         signal: AbortSignal.any([signal, interrupt.signal]),
         steers: turn.steers,
         elicit: async (params, elicitSignal) => {

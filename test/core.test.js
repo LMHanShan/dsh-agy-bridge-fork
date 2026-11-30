@@ -3,7 +3,7 @@ import test from 'node:test';
 import { addUsage, frameReader } from '../acp.js';
 import { AgyAdapter, normalizeSettings } from '../adapter.js';
 import { createPermissionBridge } from '../permission.js';
-import { LinkFixer, describeSteps, describeTool, elicitationQuestions, elicitationResult, failureOf, modelRoute, parseModels, parseQuota, planPrompt, renderHistory, tokenUsage, validateHiddenModels } from '../model.js';
+import { LinkFixer, describeSteps, describeTool, elicitationQuestions, elicitationResult, failureOf, modelModalities, modelRoute, parseModels, parseQuota, planPrompt, renderHistory, tokenUsage, validateHiddenModels } from '../model.js';
 
 const message = (id, role, text, kind = role) => ({ id, role, source: { kind }, content: [{ type: 'text', text }] });
 const user = (id, text, kind) => message(id, 'user', text, kind);
@@ -392,4 +392,27 @@ test('tool lines link files by absolute path, show commands, and render update_s
   assert.equal(describeSteps({ name: 'update_steps', rawInput: { steps: [{ status: 'completed', title: 'a' }, { status: 'in_progress', title: 'b' }, { status: 'pending', title: 'c' }] } }),
     '- 任务清单\n  - [x] a\n  - [ ] ▶ b\n  - [ ] c');
   assert.equal(describeSteps({ name: 'read_file' }), undefined);
+});
+
+test('image-capable models are advertised and attached images reach agy as ACP image blocks', async () => {
+  assert.deepEqual(modelModalities('gemini-4-neon'), ['text', 'image']);
+  assert.deepEqual(modelModalities('claude-sonnet-5-5'), ['text', 'image']);
+  assert.deepEqual(modelModalities('gpt-oss-120b'), ['text']);
+  const ref = { attachmentId: 'sha256:x', mediaType: 'image/png', bytes: 3, width: 1, height: 1 };
+  const withImage = { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'what is this' }, { type: 'image', attachment: ref }] };
+  assert.deepEqual(planPrompt([withImage]).images, [ref]);
+  assert.equal(planPrompt([user('u2', 'plain')]).images, undefined);
+  const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, ask: async () => undefined,
+    getAgent: () => ({ session: { header: {} } }), cwdOf: () => '.',
+    attachments: () => ({ readImageRequest: async () => ({ data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' }) }) });
+  adapter.save = async () => {};
+  adapter.modelCache = models;
+  let sent;
+  adapter.acquire = async () => ({ onPermission: new Map(), onElicit: new Map(), subscribe: () => () => {},
+    async request(method, params) { if (method === 'session/prompt') { sent = params.prompt; return { stopReason: 'end_turn' }; } return {}; } });
+  adapter.open = async () => ({ id: 'temp' });
+  adapter.close = async () => {};
+  const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+  await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', sessionId: 'img', messages: [withImage] }));
+  assert.deepEqual(sent, [{ type: 'text', text: 'what is this' }, { type: 'image', data: 'AQID', mimeType: 'image/png' }]);
 });

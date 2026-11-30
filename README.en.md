@@ -44,7 +44,7 @@ Model usage and quota belong to your own agy account. agy manages its tools, wor
 
 ## Limits and verification
 
-- This release advertises text input only and does not map DSH temperature, output limits, or stop sequences. The context window is fixed at 1,048,576 in the bridge; it is not read from agy. Existing agy history is not imported.
+- Gemini and Claude models accept images: images attached in DSH go to agy with the new message (GPT-OSS stays text-only; when history is rebuilt, older images are kept as text only; a message with an image is queued instead of steered). The bridge does not map DSH temperature, output limits, or stop sequences. The context window is fixed at 1,048,576 in the bridge; it is not read from agy. Existing agy history is not imported.
 - Failed or cancelled requests are not resent in the same ACP session, but a retry can replay them in a new one. Completed tool actions cannot be undone and can occur again. Read-only progress lines are not a complete log; DSH tool hooks do not intercept agy tools.
 - Auxiliary calls such as titles and compaction open separate temporary ACP sessions; explicit task instructions go into those calls as user text, not into the main conversation. Extra calls from plugins that follow the current model use your agy quota.
 - Run `npm run check` and `npm test` with Node.js 24. `npm run smoke` uses the real signed-in CLI and Flash Low in an isolated temporary directory, **consuming a small amount of real quota**. Pass `npm run smoke -- /path/to/agy` for a custom executable or set `AGY_TEST_PERMISSION=1` to include the optional permission probe.
