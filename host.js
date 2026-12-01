@@ -5,6 +5,7 @@ import { BRIDGE_NAME, dataDirectory } from './storage.js';
 import { AgyAdapter, normalizeSettings, readJson, writeJson } from './adapter.js';
 import { MODES, failureOf, validateHiddenModels, visibleModels } from './model.js';
 import { createPermissionBridge, createQuestionBridge } from './permission.js';
+import { buildSession, historyToTurns, loadHistory, sessionListLine } from './history.js';
 
 export const inject = ['llm', 'agents', 'workingDirectory', 'tools', 'commands', 'connection'];
 const HEADERS = { 'cache-control': 'no-store' };
@@ -96,6 +97,49 @@ export async function apply(ctx, config = {}) {
     agent.followup({ id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `/agy ${requested}` }] });
     return success(`已将 /${name} 加入对话队列。`);
   }, 'command [args]');
+
+  // Bring an existing agy conversation into DSH as a new session in this project, bound to that very agy conversation,
+  // so it continues with agy's own context (tool output and all) instead of a replayed summary.
+  ctx.effect(() => ctx.commands.register({
+    name: 'agy-import', description: '把已有的 Antigravity 对话导入为当前项目里的新会话', input: { hint: '[agy 会话 ID 前缀]' },
+    handler: async ({ agent, rawInput, signal }) => {
+      try {
+        const persistence = ctx.get('sessionPersistence');
+        const registry = ctx.get('workspaceRegistry');
+        if (!persistence || !registry) return errorResult('当前 DSH 没有会话存储服务，无法导入。');
+        const cwd = ctx.workingDirectory.get(agent.session);
+        const workspace = await registry.resolveByPath(cwd);
+        if (!workspace) return errorResult(`目录 ${cwd} 不是 DSH 项目；请先在项目里的会话中运行 /agy-import。`);
+        const client = await adapter.acquire();
+        const { sessions = [] } = await client.request('session/list', { cwd });
+        const bound = new Set([...adapter.records.values()].map(record => record.sessionId));
+        const wanted = rawInput.trim().toLowerCase();
+        if (!wanted) {
+          const lines = sessions.map(session => `${sessionListLine(session)}${bound.has(session.sessionId) ? ' · 已有 DSH 会话在用' : ''}`);
+          return success(lines.length ? `这个项目下的 agy 对话（运行 /agy-import <ID 前缀> 导入）：\n${lines.join('\n')}` : '这个项目下没有 agy 对话。');
+        }
+        if (wanted.length < 6) return errorResult('ID 前缀至少 6 位。');
+        const matches = sessions.filter(session => session.sessionId.startsWith(wanted));
+        if (matches.length !== 1) return errorResult(matches.length ? `前缀 ${wanted} 匹配了多个对话，请多写几位。` : `没有以 ${wanted} 开头的 agy 对话（先不带参数运行 /agy-import 查看清单）。`);
+        const [target] = matches;
+        const { updates, result } = await loadHistory(client, target.sessionId, cwd, signal);
+        await adapter.close(client, target.sessionId);
+        const turns = historyToTurns(updates);
+        if (!turns.length) return errorResult('这个 agy 对话里没有可导入的用户消息。');
+        const families = await adapter.getModelFamilies();
+        const slug = result.models?.currentModelId;
+        const family = families.find(item => Object.values(item.slugs).includes(slug));
+        const id = `session-${randomUUID()}`;
+        const built = buildSession({ id, cwd, turns, model: family?.id ?? slug, title: target.title, makeId: randomUUID });
+        const handle = await persistence.create(built.header, { signal });
+        try { await handle.append(built.events); await handle.flush(); } finally { await handle.close(); }
+        ctx.get('sessionProjectionCache')?.coldSnapshot(built.header, 0, built.events);
+        await workspace.attachSession(id);
+        await adapter.save(id, { sessionId: target.sessionId, cwd, executable: adapter.binary(), ...built.cursor, dirty: false, partial: false });
+        return success(`已导入「${target.title}」（${turns.length} 轮）为当前项目里的新会话，刷新侧栏后打开即可；继续对话会接着 agy 原来的上下文。`);
+      } catch (error) { return errorResult(failureOf(error).message); }
+    },
+  }), `${BRIDGE_NAME}: /agy-import`);
 
   let settingsWrite = Promise.resolve();
   // The browser reaches these as exact POST routes on the shared /api channel

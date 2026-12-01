@@ -216,6 +216,13 @@ export async function prompt(client, sessionId, blocks, { signal, update, permis
     return usage ? { ...result, usage } : result;
   } finally {
     if (steers) steers.closed = true;
+    // If the main prompt failed first, steered prompts may still be running in this ACP session: let them settle (bounded)
+    // before this turn lets go of the session's updates, so their output is never mixed into the next turn.
+    if (steers?.length) {
+      let wait;
+      await Promise.race([Promise.allSettled(steers), new Promise(resolve => { wait = setTimeout(resolve, 5000); })]);
+      clearTimeout(wait);
+    }
     clearTimeout(timer);
     lifetime.abort();
     settlePermission(cancelled);

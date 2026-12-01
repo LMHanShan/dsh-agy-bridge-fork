@@ -18,9 +18,9 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["host.js", "adapter.js", "acp.js", "model.js", "permission.js", "storage.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "README.en.md", "LICENSE"],
+  "files": ["host.js", "adapter.js", "acp.js", "model.js", "history.js", "permission.js", "storage.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "README.en.md", "LICENSE"],
   "scripts": {
-    "check": "node --check host.js && node --check adapter.js && node --check acp.js && node --check model.js && node --check permission.js && node --check storage.js && node --check client.js && node --check test/core.test.js && node --check test/permission.test.js && node --check test/storage.test.js && node --check test/smoke.js",
+    "check": "node --check host.js && node --check adapter.js && node --check acp.js && node --check model.js && node --check history.js && node --check permission.js && node --check storage.js && node --check client.js && node --check test/core.test.js && node --check test/permission.test.js && node --check test/history.test.js && node --check test/storage.test.js && node --check test/smoke.js",
     "test": "node --test test/*.test.js",
     "smoke": "node test/smoke.js"
   },

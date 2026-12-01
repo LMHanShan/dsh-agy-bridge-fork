@@ -129,7 +129,10 @@ export class AgyAdapter {
   }
 
   providerInfo(provider) { return { id: provider, name: PROVIDER_NAME }; }
-  providerRetryPolicy() { return undefined; }
+  // DSH would otherwise resend a failed request up to 5 times, and agy may already have run tools or spent quota on it.
+  providerRetryPolicy() {
+    return Object.freeze({ mode: 'normal', maxRetries: 0, retryableCodes: Object.freeze(['RATE_LIMIT']), initialDelayMs: 500, maxDelayMs: 10_000, jitterRatio: 0.1 });
+  }
   imageRequestPricing() { return undefined; }
   imageRequestTarget(_provider, _model, { width, height, bytes }) { return { width, height, maxBytes: bytes }; }
 
@@ -278,7 +281,7 @@ export class AgyAdapter {
         const resumed = !!matching && !!session;
         if (!session) session = await this.open(client, cwd, undefined, false, signal);
         await this.setAcpMode(client, session, mode);
-        await this.save(agent.id, { sessionId: session.id, cwd, executable: this.binary(), mode, ...resumed ? {} : { ids: [], last: '', dirty: false, reply: undefined } });
+        await this.save(agent.id, { sessionId: session.id, cwd, executable: this.binary(), mode, ...resumed ? {} : { ids: [], last: '', dirty: false, partial: false, reply: undefined } });
         return this.modeInfo(agent);
       });
     });
@@ -296,7 +299,7 @@ export class AgyAdapter {
       const client = await this.acquire();
       let session = await this.open(client, cwd, matching ? old : undefined, !!matching, signal);
       if (!session) session = await this.open(client, cwd, old ? { mode: old.mode } : undefined, false, signal);
-      if (old?.sessionId !== session.id) await this.save(agent.id, { sessionId: session.id, cwd, executable: this.binary(), ids: [], last: '', dirty: false, reply: undefined });
+      if (old?.sessionId !== session.id) await this.save(agent.id, { sessionId: session.id, cwd, executable: this.binary(), ids: [], last: '', dirty: false, partial: false, reply: undefined });
       const commands = client.sessionInfo.get(session.id)?.commands;
       if (commands !== undefined) return commands;
       return new Promise((resolve, reject) => {
@@ -330,7 +333,7 @@ export class AgyAdapter {
     if (request.error) return errorFinish('INVALID_REQUEST', request.error);
     if (request.steered && !auxiliary) {
       // Everything new was already steered into the previous turn; there is nothing left to send.
-      await this.save(key, { ...request.cursor, dirty: false, reply: undefined, steered: undefined });
+      await this.save(key, { ...request.cursor, dirty: false, partial: false, reply: '', steered: undefined });
       return { kind: 'stop' };
     }
     if (!request.text && !request.images?.length) return errorFinish('INVALID_REQUEST', '没有可发送给 agy 的新用户消息；未重复执行上一轮。');
@@ -347,14 +350,22 @@ export class AgyAdapter {
     const seen = new Map();
     let reply = '';
     let output = false;
+    let delivered = false;
+    let current;
+    // Where the session stood before this turn touched the record: restored if the message never reached agy.
+    const before = !auxiliary && request.reuse && old ? { ids: old.ids, last: old.last, dirty: old.dirty, partial: old.partial, reply: old.reply, steered: old.steered } : undefined;
     try {
+      signal.throwIfAborted();
+      // Everything that can fail locally (reading images) happens before the record is marked in-flight.
+      const blocks = request.text ? [textBlock(request.text)] : [];
+      for (const ref of request.images ?? []) blocks.push(await this.imageBlock(ref, signal));
       signal.throwIfAborted();
       if (session.model !== modelId) {
         await client.request('session/set_model', { sessionId: session.id, modelId });
         session.model = modelId;
       }
       signal.throwIfAborted();
-      if (!auxiliary) await this.save(key, { sessionId: session.id, cwd, executable: this.binary(), ...request.cursor, dirty: true, reply: undefined });
+      if (!auxiliary) await this.save(key, { sessionId: session.id, cwd, executable: this.binary(), ...request.cursor, dirty: true, partial: false, reply: undefined });
       // Each run of thought, tool activity, or answer text becomes its own block, in arrival order.
       let kind;
       let index = -1;
@@ -383,14 +394,17 @@ export class AgyAdapter {
         if (auxiliary || typeof agent?.session?.append !== 'function') return false;
         try { agent.session.append('todo/write', { todos }); return true; } catch { return false; }
       };
-      const blocks = request.text ? [textBlock(request.text)] : [];
-      for (const ref of request.images ?? []) blocks.push(await this.imageBlock(ref, signal));
       let contextUsed;
       const interrupt = new AbortController();
       const turn = { client, sessionId: session.id, steers: [], steered: new Set(), asking: 0, note: toolNote };
+      current = turn;
       if (!auxiliary) { this.interrupts.set(key, interrupt); this.turns.set(key, turn); }
+      // prompt() checks this same signal synchronously first, so once it passes the message is on its way to agy.
+      const promptSignal = AbortSignal.any([signal, interrupt.signal]);
+      promptSignal.throwIfAborted();
+      delivered = true;
       const result = await prompt(client, session.id, blocks, {
-        signal: AbortSignal.any([signal, interrupt.signal]),
+        signal: promptSignal,
         steers: turn.steers,
         elicit: async (params, elicitSignal) => {
           const form = params.mode === 'form' || !params.mode ? elicitationQuestions(params) : undefined;
@@ -478,6 +492,12 @@ export class AgyAdapter {
       if (!auxiliary) await this.save(key, { dirty: false, reply, steered: [...turn.steered] });
       return { kind: 'stop' };
     } finally {
+      // Stopped or failed after agy got the message: keep the same agy session for the next message.
+      if (!auxiliary && this.records.get(key)?.dirty) {
+        if (delivered) await this.save(key, { dirty: false, partial: true, reply: undefined, steered: [...(current?.steered ?? [])] });
+        // agy never got this message: put the cursor back so the next message sends it (and what came with it) to the same session.
+        else if (before) await this.save(key, before);
+      }
       if (!auxiliary) { this.interrupts.delete(key); this.turns.delete(key); }
       this.active.delete(auxiliary ? session.id : key);
       if (auxiliary) await this.close(client, session.id);

@@ -117,11 +117,26 @@ export function tokenUsage(usage, contextUsed) {
     ...Object.fromEntries(Object.entries({ totalTokens: scaled ? undefined : totalTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens }).filter(([, n]) => Number.isFinite(n))) };
 }
 
+const squash = text => String(text ?? '').replace(/\s+/g, '');
 export const messageText = message => message?.content.filter(b => b.type === 'text').map(b => b.text).join('\n') ?? '';
 
+// What DSH itself injects into the conversation for its own models: runtime snapshots, tool and skill catalogs, workspace
+// instructions, mode notices. None of it may ever reach agy, which gets no DSH tools and no DSH prompt.
+const DSH_INTERNAL_KINDS = new Set(['runtime-context', 'skill-catalog', 'agent-instructions', 'working-directory', 'plan-mode', 'model-selection',
+  'action-cards', 'tool-registry', 'tool-goal', 'tool-jobs', 'subagent-settled', 'ptc-mode', 'session-reference', 'cordis-host-runner',
+  'user-approval', 'user-question-reply', 'system-prompt']);
+// Anything else that is not the human's own message is another plugin's injection: it goes through unless it carries DSH framing.
+const DSH_FRAMING = /<system-reminder>|<available_skills>|<skill_content|available skill catalog|tool catalog|DeepSeek Harness (?:implementation|session)/i;
+
+export const isDshInjection = message => {
+  const kind = message?.source?.kind;
+  if (kind === 'user') return false;
+  if (DSH_INTERNAL_KINDS.has(kind)) return true;
+  return DSH_FRAMING.test(messageText(message));
+};
+
 export function conversationMessages(messages) {
-  // DSH wraps its system-owned runtime snapshot (incl. workspace instructions/tool lists) as user-role.
-  return messages.filter(m => (m.role === 'user' || m.role === 'assistant') && m.source?.kind !== 'runtime-context');
+  return messages.filter(m => (m.role === 'user' || m.role === 'assistant') && !(m.role === 'user' && isDshInjection(m)));
 }
 
 export function renderHistory(messages) {
@@ -142,22 +157,37 @@ export function planPrompt(messages, previous, { purpose, system, forceNew = fal
     && previous.last === messageText(history[count - 1]);
   const after = history.slice(count);
   // An interrupted turn can leave an empty reply that DSH never commits as an assistant message.
+  // A stopped or failed turn leaves agy's session intact (it holds the tool output and thoughts DSH never sees), so the
+  // conversation simply continues there. DSH may or may not have committed the partial answer; either way it is skipped.
+  const partial = !!previous?.partial;
   const expectsReply = previous?.reply !== undefined && !(previous.reply === '' && after[0]?.role !== 'assistant');
-  const replyAgrees = !expectsReply || (after[0]?.role === 'assistant' && messageText(after[0]) === previous.reply);
-  const pending = after.slice(expectsReply ? 1 : 0);
+  // Answer blocks are joined by DSH with a newline, so compare ignoring whitespace.
+  const replyAgrees = partial || !expectsReply || (after[0]?.role === 'assistant' && squash(messageText(after[0])) === squash(previous.reply));
+  const skip = partial ? (after[0]?.role === 'assistant' ? 1 : 0) : expectsReply ? 1 : 0;
+  const pending = after.slice(skip);
   // Messages steered into the previous turn were already answered there.
   const steered = new Set(previous?.steered ?? []);
-  const delta = pending.filter(m => !steered.has(m.id));
-  const reuse = !purpose && !forceNew && prefix && !previous.dirty && replyAgrees && delta.every(m => m.role === 'user');
+  // Hook context attached to a steered message arrives after the turn it joined; it must not start a prompt of its own.
+  // Only hook-sourced messages are dropped, so schedules, goals and other injections still go through.
+  let afterSteered = false;
+  const delta = pending.filter(m => {
+    if (steered.has(m.id)) { afterSteered = true; return false; }
+    if (afterSteered && m.role === 'user' && /^hooks?(-|$)/.test(m.source?.kind ?? '')) return false;
+    afterSteered = false;
+    return true;
+  });
+  // The same request again after a failure: agy may not have finished it, so send it once more into the same session.
+  const retry = partial && !purpose && !forceNew && prefix && !previous.dirty && after.length === 0;
+  const reuse = retry || (!purpose && !forceNew && prefix && !previous.dirty && replyAgrees && delta.every(m => m.role === 'user'));
   // Same request after success but before the loop commits the assistant: no resend to that ACP session.
-  if (!purpose && !forceNew && prefix && !previous.dirty && after.length === 0) return { reuse: true, text: '', cursor };
+  if (!retry && !purpose && !forceNew && prefix && !previous.dirty && after.length === 0) return { reuse: true, text: '', cursor };
   if (!purpose && !forceNew && prefix && !previous.dirty && replyAgrees && pending.length && !delta.length) return { reuse: true, text: '', cursor, steered: true };
   if (purpose) {
     const text = renderHistory(history);
     return { reuse: false, cursor, text: [system && `[任务指令]\n${system}\n[/任务指令]`, text].filter(Boolean).join('\n\n') };
   }
   const boundary = history.findLastIndex(m => m.role === 'assistant') + 1;
-  const active = reuse ? delta : history.slice(boundary);
+  const active = reuse && !retry ? delta : history.slice(boundary);
   const prior = renderHistory(history.slice(0, boundary));
   const latestUser = active.findLast(m => m.source?.kind === 'user');
   const command = messageText(latestUser).match(/^\/agy\s+(.+)$/s)?.[1];
@@ -170,7 +200,7 @@ export function planPrompt(messages, previous, { purpose, system, forceNew = fal
   // Images attached to the new user messages travel along; images in replayed history stay text-only.
   const images = active.flatMap(m => m.content.filter(b => b.type === 'image' && !b.offloaded).map(b => b.attachment));
   const extra = images.length ? { images } : {};
-  if (!text) return { reuse, cursor, text, ...extra };
+  if (!text) return { reuse, cursor, text: !reuse && prior && images.length ? `[DSH conversation history]\n${prior}\n[/DSH conversation history]` : text, ...extra };
   return { reuse, cursor, ...extra, text: !reuse && prior ? `[DSH conversation history]\n${prior}\n[/DSH conversation history]\n\n${text}` : text };
 }
 
@@ -272,7 +302,7 @@ export class LinkFixer {
 }
 
 // One-line markdown summary of an agy tool call. Files link by absolute path (DSH opens those); commands show the command line.
-const oneLine = value => {
+export const oneLine = value => {
   const line = String(value ?? '').split('\n')[0].trim().replaceAll('`', "'");
   return line.length > 160 ? `${line.slice(0, 160)}…` : line;
 };

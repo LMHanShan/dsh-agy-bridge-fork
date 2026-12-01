@@ -416,3 +416,132 @@ test('image-capable models are advertised and attached images reach agy as ACP i
   await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', sessionId: 'img', messages: [withImage] }));
   assert.deepEqual(sent, [{ type: 'text', text: 'what is this' }, { type: 'image', data: 'AQID', mimeType: 'image/png' }]);
 });
+
+test('a stopped or failed turn keeps the same agy session; a multi-block answer is not mistaken for a changed history', () => {
+  const first = user('u1', 'do it');
+  const cursor = planPrompt([first]).cursor;
+  const stopped = { ...cursor, partial: true, dirty: false, reply: undefined };
+  // Stopped, DSH kept the partial answer, user sent a follow-up: only the follow-up goes to the same session.
+  const withPartial = planPrompt([first, assistant('a1', 'half done'), user('u2', 'continue')], stopped);
+  assert.deepEqual([withPartial.reuse, withPartial.text], [true, 'continue']);
+  // Stopped with nothing committed.
+  const bare = planPrompt([first, user('u2', 'continue')], stopped);
+  assert.deepEqual([bare.reuse, bare.text], [true, 'continue']);
+  // The same request again after a failure goes into the same session once more.
+  const retry = planPrompt([first], stopped);
+  assert.deepEqual([retry.reuse, retry.text], [true, 'do it']);
+  // A crash mid-turn (still dirty) still rebuilds, and an edited history still rebuilds.
+  assert.equal(planPrompt([first, user('u2', 'continue')], { ...cursor, dirty: true }).reuse, false);
+  assert.equal(planPrompt([user('x1', 'other'), user('u2', 'continue')], stopped).reuse, false);
+  // DSH joins answer blocks with a newline; agy's text streamed without one.
+  const multi = planPrompt([first, { id: 'a1', role: 'assistant', source: { kind: 'assistant' }, content: [{ type: 'text', text: 'part one' }, { type: 'reasoning', text: 'x' }, { type: 'text', text: 'part two' }] }, user('u2', 'next')], { ...cursor, reply: 'part onepart two' });
+  assert.deepEqual([multi.reuse, multi.text], [true, 'next']);
+});
+
+for (const how of ['abort', 'error']) test(`after a ${how}, the record keeps the agy session for the next message`, async () => {
+  const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, ask: async () => undefined,
+    getAgent: () => ({ session: { header: {} } }), cwdOf: () => '.' });
+  adapter.save = async function (key, patch) { this.records.set(key, { ...this.records.get(key), ...patch }); };
+  adapter.modelCache = models;
+  const controller = new AbortController();
+  adapter.acquire = async () => ({ onPermission: new Map(), onElicit: new Map(), subscribe: () => () => {}, async dispose() {},
+    async request(method) {
+      if (method !== 'session/prompt') return {};
+      if (how === 'abort') { controller.abort(); return { stopReason: 'cancelled' }; }
+      throw new Error('network down');
+    } });
+  adapter.open = async () => ({ id: 'agy-session' });
+  adapter.close = async () => {};
+  const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+  const chunks = await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', sessionId: 'k', signal: controller.signal, messages: [user('u1', 'work')] }));
+  assert.notEqual(chunks.at(-1).reason.kind, 'stop');
+  const record = adapter.records.get('k');
+  assert.deepEqual([record.dirty, record.partial, record.sessionId], [false, true, 'agy-session']);
+  assert.equal(planPrompt([user('u1', 'work'), assistant('a1', 'part'), user('u2', 'go on')], record).reuse, true);
+});
+
+test('DSH is told never to retry agy requests automatically', () => {
+  const policy = new AgyAdapter({ directory: '.', settings: {}, records: {} }).providerRetryPolicy('agy');
+  assert.equal(policy.mode, 'normal');
+  assert.equal(policy.maxRetries, 0);
+});
+
+test('after a turn that ended with nothing to send (all steered), DSH commits an empty assistant and the session is still reused', () => {
+  const messages = [user('u1', 'first'), assistant('a1', 'answer'), user('u2', 'steered one')];
+  const old = { ...planPrompt([user('u1', 'first')]).cursor, reply: 'answer', steered: ['u2'] };
+  const fast = planPrompt(messages, old);
+  assert.equal(fast.steered, true);
+  // The adapter then stores reply '' with the new cursor; DSH commits an empty assistant message.
+  const stored = { ...fast.cursor, reply: '', dirty: false };
+  const empty = { id: 'a2', role: 'assistant', source: { kind: 'assistant' }, content: [] };
+  for (const history of [[...messages, empty, user('u3', 'next')], [...messages, user('u3', 'next')]]) {
+    const next = planPrompt(history, stored);
+    assert.deepEqual([next.reuse, next.text], [true, 'next']);
+  }
+});
+
+test('hook context attached to an already steered message does not become a prompt of its own', () => {
+  const messages = [user('u1', 'first'), assistant('a1', 'answer'), user('u2', 'steered one'), user('h2', 'hook for u2', 'hooks-codex')];
+  const old = { ...planPrompt([user('u1', 'first')]).cursor, reply: 'answer', steered: ['u2'] };
+  assert.equal(planPrompt(messages, old).steered, true);
+  const later = planPrompt([...messages, user('u3', 'next'), user('h3', 'hook for u3', 'hooks-codex')], old);
+  assert.deepEqual([later.reuse, later.text], [true, 'next\n\nhook for u3']);
+});
+
+test('a message that never reached agy leaves the cursor as it was, so the same session sends it next time', async () => {
+  const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, ask: async () => undefined,
+    getAgent: () => ({ session: { header: {} } }), cwdOf: () => '.', attachments: () => ({ readImageRequest: async () => { throw new Error('disk gone'); } }) });
+  adapter.save = async function (key, patch) { this.records.set(key, { ...this.records.get(key), ...patch }); };
+  adapter.modelCache = models;
+  const first = user('u1', 'hello');
+  const cursor = planPrompt([first]).cursor;
+  adapter.records.set('k', { ...cursor, sessionId: 'agy-session', cwd: '.', executable: adapter.binary(), dirty: false, reply: 'hi' });
+  let prompted = false;
+  adapter.acquire = async () => ({ onPermission: new Map(), onElicit: new Map(), subscribe: () => () => {}, async dispose() {},
+    async request(method) { if (method === 'session/prompt') prompted = true; return {}; } });
+  adapter.open = async () => ({ id: 'agy-session' });
+  adapter.close = async () => {};
+  const ref = { attachmentId: 'sha256:x', mediaType: 'image/png', bytes: 3, width: 1, height: 1 };
+  const withImage = { id: 'u2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'look' }, { type: 'image', attachment: ref }] };
+  const messages = [first, assistant('a1', 'hi'), withImage];
+  const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+  const chunks = await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', sessionId: 'k', messages }));
+  assert.equal(prompted, false);
+  assert.equal(chunks.at(-1).reason.kind, 'error');
+  const record = adapter.records.get('k');
+  assert.deepEqual([record.dirty, record.partial, record.reply], [false, undefined, 'hi']);
+  const next = planPrompt(messages, record);
+  assert.deepEqual([next.reuse, next.text], [true, 'look']);
+});
+
+test('only hook context is dropped after a steered message; other injected messages still go through', () => {
+  const old = { ...planPrompt([user('u1', 'first')]).cursor, reply: 'answer', steered: ['u2'] };
+  const messages = [user('u1', 'first'), assistant('a1', 'answer'), user('u2', 'steered'), user('s1', 'scheduled reminder', 'schedule')];
+  assert.deepEqual([planPrompt(messages, old).reuse, planPrompt(messages, old).text], [true, 'scheduled reminder']);
+});
+
+test('an image-only message after a rebuild still carries the replayed history', () => {
+  const ref = { attachmentId: 'sha256:y', mediaType: 'image/png', bytes: 1, width: 1, height: 1 };
+  const onlyImage = { id: 'u2', role: 'user', source: { kind: 'user' }, content: [{ type: 'image', attachment: ref }] };
+  const plan = planPrompt([user('u1', 'context'), assistant('a1', 'ok'), onlyImage], undefined);
+  assert.match(plan.text, /context/);
+  assert.deepEqual(plan.images, [ref]);
+});
+
+test('DSH-internal injections never reach agy; the human and other plugins\' injections still do', () => {
+  const messages = [
+    user('u1', 'real question'),
+    user('r1', '<system-reminder>\nCurrent working directory: /x\n</system-reminder>', 'runtime-context'),
+    user('s1', 'The available skill catalog changed.\n<available_skills>- a</available_skills>', 'skill-catalog'),
+    user('i1', 'Instructions from AGENTS.md', 'agent-instructions'),
+    user('w1', '<system-reminder>The following workspace instructions...</system-reminder>', 'some-new-dsh-kind'),
+    user('h1', '[ShiyuMemory] recall card', 'hooks-codex'),
+  ];
+  const plan = planPrompt(messages);
+  assert.equal(plan.text, 'real question\n\n[ShiyuMemory] recall card');
+  const replay = planPrompt([...messages.slice(0, 5), assistant('a1', 'answer'), user('u9', 'follow-up')]);
+  assert.match(replay.text, /real question[\s\S]*answer[\s\S]*follow-up/);
+  assert.doesNotMatch(replay.text, /system-reminder|available_skills|AGENTS\.md|skill catalog/);
+  // The human's own text is never filtered, even when it mentions these things.
+  assert.equal(planPrompt([user('u2', 'what is a <system-reminder> tag?')]).text, 'what is a <system-reminder> tag?');
+});
