@@ -84,6 +84,10 @@ export async function apply(ctx, config = {}) {
     const value = requested ? await adapter.setMode(agent, requested, signal) : adapter.modeInfo(agent);
     return success(`当前 agy 模式：${value.mode ?? '由 CLI 决定（尚未启动）'}。可选：${value.modes.join(' / ')}`);
   }, MODES.join(' | '));
+  register('agy-rebuild', '确认重建已损坏的 agy 会话链接（下一条消息会新建 agy 会话并回放可见历史）', async ({ agent }) => {
+    await adapter.approveRebuild(agent.id);
+    return success('已允许重建：请重试上一条消息或重新发送，插件会新建一个 agy 会话并回放可见历史。');
+  });
   register('agy', '查看或运行当前 Antigravity 会话公开的斜杠命令', async ({ agent, rawInput, signal }) => {
     const commands = await adapter.commands(agent, signal);
     const requested = rawInput.trim().replace(/^\//, '');
@@ -216,6 +220,14 @@ export async function apply(ctx, config = {}) {
       if (mode === 'queue') adapter.interjecting.delete(sessionId); else adapter.interjecting.set(sessionId, mode);
     }
     return { mode: adapter.interjecting.get(sessionId) ?? 'queue' };
+  });
+  mount('link', async input => {
+    if (typeof input.sessionId !== 'string' || !input.sessionId) throw new Error('请指定当前会话。');
+    return adapter.linkState(input.sessionId);
+  });
+  mount('rebuild', async input => {
+    if (typeof input.sessionId !== 'string' || !input.sessionId) throw new Error('请指定当前会话。');
+    return adapter.approveRebuild(input.sessionId);
   });
   mount('mode', async (input, signal) => {
     const controller = ctx.get('sessionController');

@@ -545,3 +545,71 @@ test('DSH-internal injections never reach agy; the human and other plugins\' inj
   // The human's own text is never filtered, even when it mentions these things.
   assert.equal(planPrompt([user('u2', 'what is a <system-reminder> tag?')]).text, 'what is a <system-reminder> tag?');
 });
+
+function rebuildHarness(record) {
+  const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, ask: async () => undefined,
+    getAgent: () => ({ session: { header: {} } }), cwdOf: () => '.' });
+  adapter.save = async function (key, patch) { this.records.set(key, { ...this.records.get(key), ...patch }); };
+  adapter.modelCache = models;
+  const opens = [];
+  let update;
+  adapter.acquire = async () => ({ onPermission: new Map(), onElicit: new Map(), subscribe: (_id, listener) => { update = listener; return () => {}; }, async dispose() {},
+    async request(method) {
+      if (method === 'session/prompt') { update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } }); return { stopReason: 'end_turn' }; }
+      return {};
+    } });
+  adapter.open = async (_client, _cwd, _record, reuse) => { opens.push(reuse); return opens.reduce((n, r) => n + (r ? 0 : 1), 0) && opens.at(-1) === false ? { id: 'new-session' } : { id: 'agy-session' }; };
+  adapter.close = async () => {};
+  const first = user('u1', 'hello');
+  adapter.records.set('k', { ...planPrompt([first]).cursor, sessionId: 'agy-session', cwd: '.', executable: adapter.binary(), dirty: false, reply: 'hi', ...record });
+  const run = async messages => {
+    const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+    return Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', sessionId: 'k', messages }));
+  };
+  return { adapter, opens, run, messages: [first, assistant('a1', 'hi'), user('u2', 'next')] };
+}
+
+test('a broken link never creates an agy session by itself; the user confirms the rebuild first', async () => {
+  for (const [record, messages] of [
+    [{ dirty: true }, undefined],
+    [{ cwd: '/elsewhere' }, undefined],
+    [{}, ['rewritten']],
+  ]) {
+    const h = rebuildHarness(record);
+    const sent = messages ? [user('u1', 'hello'), assistant('a1', 'a different answer'), user('u2', 'next')] : h.messages;
+    const chunks = await h.run(sent);
+    assert.equal(chunks.at(-1).reason.kind, 'error');
+    assert.match(chunks.at(-1).reason.failure.message, /链接已损坏.*重建对话/);
+    assert.equal(h.opens.length, 0);
+    assert.ok(h.adapter.linkState('k').broken);
+    assert.equal(h.adapter.linkState('k').approved, false);
+    // Confirming rebuilds once, in a new session with the history replayed, and clears the flags.
+    await h.adapter.approveRebuild('k');
+    const again = await h.run(sent);
+    assert.equal(again.at(-1).reason.kind, 'stop');
+    assert.deepEqual(h.opens, [false]);
+    assert.deepEqual([h.adapter.linkState('k').broken, h.adapter.linkState('k').approved, h.adapter.records.get('k').sessionId], [null, false, 'new-session']);
+  }
+});
+
+test('an agy session that has disappeared is reported, not replaced; DSH background requests never open one', async () => {
+  const h = rebuildHarness({});
+  h.adapter.open = async () => null;
+  const chunks = await h.run(h.messages);
+  assert.equal(chunks.at(-1).reason.kind, 'error');
+  assert.match(h.adapter.linkState('k').broken, /找不到/);
+  const prepared = await h.adapter.prepareCall('agy', 'gemini-4-neon');
+  let acquired = false;
+  h.adapter.acquire = async () => { acquired = true; };
+  const titled = await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', purpose: 'title', messages: [user('u1', 'hello')] }));
+  assert.equal(titled.at(-1).reason.kind, 'error');
+  assert.equal(acquired, false);
+});
+
+test('a healthy session is continued without any rebuild prompt', async () => {
+  const h = rebuildHarness({});
+  const chunks = await h.run(h.messages);
+  assert.equal(chunks.at(-1).reason.kind, 'stop');
+  assert.deepEqual(h.opens, [true]);
+  assert.equal(h.adapter.linkState('k').broken, null);
+});

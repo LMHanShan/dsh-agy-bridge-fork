@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
         default: '默认', 'accept-edits': '接受编辑', auto: '自动（可能不询问）', plan: '计划',
         executable: 'agy 可执行文件路径', executableHint: '留空先探测 ~/.local/bin/agy，再尝试系统 PATH。当前使用：{file}',
         interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaFailed: '额度读取失败', quotaHour: '5小时', quotaWeek: '每周', quotaRemaining: '剩余 {percent}%',
+        linkBroken: 'agy 会话链接已损坏：{why}。为避免多耗额度，不会自动新建 agy 会话。', rebuild: '重建对话', rebuilding: '正在确认…', rebuildApproved: '已允许重建：请重试上一条消息或重新发送，将新建 agy 会话并回放可见历史。',
       },
       en: {
         nav: 'Antigravity CLI', title: 'Antigravity CLI Bridge', intro: 'Select Google Antigravity CLI in the DSH model picker to use agy in the current workspace.',
@@ -34,6 +35,7 @@ window.__ModuleLoader__.load({
         default: 'Default', 'accept-edits': 'Accept edits', auto: 'Auto (may not ask)', plan: 'Plan',
         executable: 'agy executable path', executableHint: 'Leave blank to try ~/.local/bin/agy first, then PATH. In use: {file}',
         interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaFailed: 'Could not read quota', quotaHour: '5h', quotaWeek: 'Weekly', quotaRemaining: '{percent}% left',
+        linkBroken: 'The agy session link is broken: {why}. To avoid extra quota use, no new agy session is created automatically.', rebuild: 'Rebuild conversation', rebuilding: 'Confirming…', rebuildApproved: 'Rebuild allowed: retry the last message or send again; a new agy session will be created with the visible history replayed.',
       },
     };
     const css = `
@@ -331,6 +333,37 @@ window.__ModuleLoader__.load({
       return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaStrip, { t, model, running });
     }
 
+    function LinkBanner({ t, sessionId, useSession, useProjection }) {
+      const provider = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.provider);
+      const preset = useProjection('agentPreset', state => state);
+      const running = useSession(state => state.running);
+      const delegated = useSession(state => state.subagent != null);
+      const show = !!sessionId && !delegated && (provider === 'agy' || preset === 'agy');
+      const [link, setLink] = React.useState();
+      const [busy, setBusy] = React.useState(false);
+      const [error, setError] = React.useState();
+      React.useEffect(() => {
+        if (!show) return undefined;
+        const controller = new AbortController();
+        request('link', { body: { sessionId }, signal: controller.signal }).then(
+          value => { if (!controller.signal.aborted) setLink(value); }, () => {});
+        return () => controller.abort();
+      }, [show, sessionId, running]);
+      if (!show || !link?.broken) return null;
+      async function rebuild() {
+        setBusy(true);
+        setError(undefined);
+        try { setLink(await request('rebuild', { body: { sessionId } })); }
+        catch (cause) { setError(cause.message); }
+        finally { setBusy(false); }
+      }
+      return h('div', { className: 'dagy-link', role: 'alert' },
+        h('style', null, '.dagy-link{display:flex;align-items:center;gap:10px;flex-wrap:wrap;box-sizing:border-box;width:calc(100% - 2 * var(--dsh-composer-side-clearance, 16px));max-width:var(--dsh-composer-card-max-width, 952px);margin:0 auto 6px;padding:8px 14px;border-radius:10px;border:1px solid var(--dsw-alias-state-warn-primary);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5}.dagy-link span{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}.dagy-link button{flex:none;padding:4px 12px;border-radius:6px;border:1px solid var(--dsw-alias-border-l3);background:var(--dsw-alias-bg-layer-1);color:inherit;font:inherit;cursor:pointer}.dagy-link button:hover:enabled{background:var(--dsw-alias-interactive-bg-hover)}.dagy-link button:disabled{cursor:default;color:var(--dsw-alias-label-tertiary)}.dagy-link button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary)}.dagy-link .dagy-error{color:var(--dsw-alias-state-error-primary)}'),
+        h('span', null, link.approved ? t('rebuildApproved') : t('linkBroken', { why: link.broken })),
+        !link.approved && h('button', { type: 'button', disabled: busy, onClick: rebuild }, t(busy ? 'rebuilding' : 'rebuild')),
+        error && h('span', { className: 'dagy-error' }, error));
+    }
+
     const interjectCache = new Map();
     function InterjectSelect({ t, sessionId, useSession, useProjection }) {
       const provider = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.provider);
@@ -389,6 +422,9 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left', id: `${NS}-interject`, order: 61, locale: NS,
         }, InterjectSelect));
+        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+          name: 'conversation.input.dock', id: `${NS}-link`, order: 20, locale: NS,
+        }, LinkBanner));
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock', id: `${NS}-quota`, order: 30, locale: NS,
         }, QuotaDock));

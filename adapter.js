@@ -121,6 +121,29 @@ export class AgyAdapter {
     return pending;
   }
 
+  // A bound agy session that can no longer be continued is never replaced silently: a new one costs fixed quota and
+  // loses agy's own tool output. The user is told, and rebuilds explicitly (approveRebuild) before anything is created.
+  unmatchedReason(old, cwd) {
+    return old.cwd !== cwd ? `工作目录从 ${old.cwd} 变成了 ${cwd}` : 'agy 可执行文件路径变了';
+  }
+  async markBroken(key, why) {
+    await this.save(key, { broken: why, rebuildOk: undefined });
+    return why;
+  }
+  brokenFinish(why) {
+    return errorFinish('INVALID_REQUEST', `agy 会话链接已损坏：${why}。为避免悄悄多耗额度，不会自动新建 agy 会话。请点输入框上方的「重建对话」按钮（或运行 /agy-rebuild）确认，再重试或重新发送。`);
+  }
+  linkState(key) {
+    const record = this.records.get(key);
+    return { bound: !!record?.sessionId, broken: record?.broken ?? null, approved: !!record?.rebuildOk };
+  }
+  async approveRebuild(key) {
+    const record = this.records.get(key);
+    if (!record?.sessionId) throw invalid('这个 DSH 会话还没有绑定 agy 会话，不需要重建。');
+    await this.save(key, { rebuildOk: true });
+    return this.linkState(key);
+  }
+
   lock(key, run) {
     const pending = (this.queues.get(key) ?? Promise.resolve()).then(run);
     const settled = pending.catch(() => {}).finally(() => { if (this.queues.get(key) === settled) this.queues.delete(key); });
@@ -276,8 +299,11 @@ export class AgyAdapter {
         const cwd = this.cwdOf(agent);
         const old = this.records.get(agent.id);
         const matching = old?.sessionId && old.cwd === cwd && old.executable === this.binary();
+        // Bound but unusable: remember the mode for the rebuild instead of creating a session.
+        if (old?.sessionId && !matching) { await this.save(agent.id, { mode, broken: this.unmatchedReason(old, cwd) }); return this.modeInfo(agent); }
         const client = await this.acquire();
         let session = await this.open(client, cwd, matching ? old : undefined, !!matching, signal);
+        if (old?.sessionId && !session) { await this.save(agent.id, { mode, broken: 'agy 里已找不到这个会话（可能已被删除）' }); return this.modeInfo(agent); }
         const resumed = !!matching && !!session;
         if (!session) session = await this.open(client, cwd, undefined, false, signal);
         await this.setAcpMode(client, session, mode);
@@ -296,9 +322,11 @@ export class AgyAdapter {
       const cwd = this.cwdOf(agent);
       const old = this.records.get(agent.id);
       const matching = old?.sessionId && old.cwd === cwd && old.executable === this.binary();
+      if (old?.sessionId && !matching) throw invalid(`agy 会话链接已损坏：${await this.markBroken(agent.id, this.unmatchedReason(old, cwd))}。请先点「重建对话」。`);
       const client = await this.acquire();
       let session = await this.open(client, cwd, matching ? old : undefined, !!matching, signal);
-      if (!session) session = await this.open(client, cwd, old ? { mode: old.mode } : undefined, false, signal);
+      if (!session && old?.sessionId) throw invalid(`agy 会话链接已损坏：${await this.markBroken(agent.id, 'agy 里已找不到这个会话（可能已被删除）')}。请先点「重建对话」。`);
+      if (!session) session = await this.open(client, cwd, undefined, false, signal);
       if (old?.sessionId !== session.id) await this.save(agent.id, { sessionId: session.id, cwd, executable: this.binary(), ids: [], last: '', dirty: false, partial: false, reply: undefined });
       const commands = client.sessionInfo.get(session.id)?.commands;
       if (commands !== undefined) return commands;
@@ -324,12 +352,20 @@ export class AgyAdapter {
     const key = options.sessionId;
     const agent = key && this.getAgent(key);
     const auxiliary = !!options.purpose || !key;
+    // DSH's background requests (titles, compaction) would each open a throwaway agy session and spend quota.
+    if (auxiliary) return errorFinish('INVALID_REQUEST', 'agy 不处理 DSH 的后台辅助请求（如标题、压缩），以免悄悄新建 agy 会话。');
     if (!auxiliary && !agent) throw invalid('无法找到对应的 DSH 会话工作目录。');
     const cwd = agent ? this.cwdOf(agent) : tmpdir();
     const old = auxiliary ? undefined : this.records.get(key);
     const matching = old?.sessionId && old.cwd === cwd && old.executable === this.binary();
+    const rebuild = !!old?.rebuildOk;
     const plan = forceNew => planPrompt(options.messages, old, { purpose: options.purpose, system: options.system, forceNew });
-    let request = plan(!matching);
+    let request = plan(!matching || rebuild);
+    if (old?.sessionId && !rebuild) {
+      const why = !matching ? this.unmatchedReason(old, cwd)
+        : !request.reuse ? (old.dirty ? '上一轮在中途异常中断（例如 agy 进程崩溃）' : '对话历史被修改过（回滚、分叉、压缩或编辑）') : undefined;
+      if (why) return this.brokenFinish(await this.markBroken(key, why));
+    }
     if (request.error) return errorFinish('INVALID_REQUEST', request.error);
     if (request.steered && !auxiliary) {
       // Everything new was already steered into the previous turn; there is nothing left to send.
@@ -341,6 +377,7 @@ export class AgyAdapter {
     const client = await this.acquire();
     let session = await this.open(client, cwd, auxiliary ? undefined : matching ? old : old ? { mode: old.mode } : undefined, request.reuse, signal);
     if (!session) {
+      if (old?.sessionId && !rebuild) return this.brokenFinish(await this.markBroken(key, 'agy 里已找不到这个会话（可能已被删除）'));
       request = plan(true);
       if (request.error) return errorFinish('INVALID_REQUEST', request.error);
       session = await this.open(client, cwd, { mode: old?.mode }, false, signal);
@@ -365,7 +402,7 @@ export class AgyAdapter {
         session.model = modelId;
       }
       signal.throwIfAborted();
-      if (!auxiliary) await this.save(key, { sessionId: session.id, cwd, executable: this.binary(), ...request.cursor, dirty: true, partial: false, reply: undefined });
+      if (!auxiliary) await this.save(key, { sessionId: session.id, cwd, executable: this.binary(), ...request.cursor, dirty: true, partial: false, reply: undefined, broken: undefined, rebuildOk: undefined });
       // Each run of thought, tool activity, or answer text becomes its own block, in arrival order.
       let kind;
       let index = -1;
