@@ -8,6 +8,8 @@ import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummar
 
 const abortFinish = () => ({ kind: 'aborted', failure: { code: 'ABORTED', message: 'agy request cancelled' } });
 const errorFinish = (code, message) => ({ kind: 'error', failure: { code, message } });
+// agy sometimes completes the prompt with its own fatal error as the answer text instead of failing the request.
+const upstreamFailure = text => /^⚠?\s*failed to construct executor:\s*(.+)$/i.exec(text.trim())?.[1];
 const invalid = message => Object.assign(new Error(message), { code: 'INVALID_REQUEST' });
 const defaultBinary = path.join(homedir(), '.local/bin/agy');
 
@@ -526,6 +528,9 @@ export class AgyAdapter {
       if (result.stopReason === 'refusal') return errorFinish('CONTENT_REFUSED', 'agy refused the request');
       if (result.stopReason !== 'end_turn') return errorFinish('INVALID_RESPONSE', `agy stopped: ${result.stopReason}`);
       if (!output) return errorFinish('EMPTY_RESPONSE', 'agy 未返回内容。');
+      // Reported as a failure, not an answer: the user's request never ran, and the next message retries it in place.
+      const broken = upstreamFailure(reply);
+      if (broken) return errorFinish('UPSTREAM_ERROR', `agy 自己报错：${broken}。这是 agy 侧的问题（模型目录或服务端），不是对话内容；消息已进入 agy 会话但没有回答。稍后重新发送会在同一会话重试，也可以在 DSH 里换一个 agy 模型再试。`);
       if (!auxiliary) await this.save(key, { dirty: false, reply, steered: [...turn.steered] });
       return { kind: 'stop' };
     } finally {

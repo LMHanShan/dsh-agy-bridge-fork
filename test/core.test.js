@@ -613,3 +613,33 @@ test('a healthy session is continued without any rebuild prompt', async () => {
   assert.deepEqual(h.opens, [true]);
   assert.equal(h.adapter.linkState('k').broken, null);
 });
+
+test('agy finishing with its own executor error is a failed turn, not an answer, and is retried in place', async () => {
+  const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, ask: async () => undefined,
+    getAgent: () => ({ session: { header: {} } }), cwdOf: () => '.' });
+  adapter.save = async function (key, patch) { this.records.set(key, { ...this.records.get(key), ...patch }); };
+  adapter.modelCache = models;
+  let update;
+  adapter.acquire = async () => ({ onPermission: new Map(), onElicit: new Map(), subscribe: (_id, listener) => { update = listener; return () => {}; }, async dispose() {},
+    async request(method) {
+      if (method === 'session/prompt') {
+        update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\n' } });
+        return { stopReason: 'end_turn' };
+      }
+      return {};
+    } });
+  adapter.open = async () => ({ id: 'agy-session' });
+  adapter.close = async () => {};
+  const first = user('u1', 'hello');
+  adapter.records.set('k', { ...planPrompt([first]).cursor, sessionId: 'agy-session', cwd: '.', executable: adapter.binary(), dirty: false, reply: 'hi' });
+  const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+  const messages = [first, assistant('a1', 'hi'), user('u2', 'go on')];
+  const chunks = await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', sessionId: 'k', messages }));
+  const reason = chunks.at(-1).reason;
+  assert.equal(reason.kind, 'error');
+  assert.match(reason.failure.message, /agy 自己报错.*MODEL_PLACEHOLDER_M532.*模型.*服务端/s);
+  // The same session is kept and the unanswered message is resendable.
+  const record = adapter.records.get('k');
+  assert.deepEqual([record.sessionId, record.dirty, record.partial, record.reply], ['agy-session', false, true, undefined]);
+  assert.deepEqual([planPrompt(messages, record).reuse, planPrompt(messages, record).text], [true, 'go on']);
+});
