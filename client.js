@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-agy-bridge',
+  id: 'dsh-agy-bridge-fork',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
