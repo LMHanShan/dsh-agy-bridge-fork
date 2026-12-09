@@ -23,7 +23,11 @@ export async function dataDirectory(home = process.env.DSH_HOME?.trim() || path.
     }
     if (!await exists(directory)) {
       try { await rename(staging, directory); }
-      catch (error) { if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error; }
+      catch (error) {
+        const raced = ['EEXIST', 'ENOTEMPTY'].includes(error.code)
+          || (['EPERM', 'EACCES'].includes(error.code) && await exists(directory));
+        if (!raced) throw error;
+      }
     }
   } finally {
     // Only the exact directory returned by this call's mkdtemp is ours to remove.
