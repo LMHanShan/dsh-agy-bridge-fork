@@ -23,7 +23,8 @@ export function parseModels(tsv) {
   }
   return [...families.values()].map(family => {
     const levels = EFFORT_ORDER.filter(id => family.slugs[id]);
-    const defaultEffort = levels.findLast(id => id !== 'xhigh') ?? levels[0];
+    // 默认思考档位取「中」（medium）；模型没有 medium 时回退到最高的常规档（排除 xhigh），再回退到首档。
+    const defaultEffort = levels.includes('medium') ? 'medium' : levels.findLast(id => id !== 'xhigh') ?? levels[0];
     return { ...family, levels, defaultEffort };
   });
 }

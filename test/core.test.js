@@ -164,9 +164,9 @@ test('catalog groups variants, preserves meaningful parentheses, and declares on
   const neon = modelRoute(models, 'gemini-4-neon');
   assert.deepEqual(neon.info('agy').reasoning, {
     efforts: ['low', 'medium', 'high', 'xhigh'].map((id, i) => ({ id, name: ['Low', 'Medium', 'High', 'XHigh'][i] })),
-    defaultEffort: 'high',
+    defaultEffort: 'medium',
   });
-  assert.equal(neon.slug(), 'gemini-4-neon-high');
+  assert.equal(neon.slug(), 'gemini-4-neon-medium');
   assert.equal(neon.slug('xhigh'), 'gemini-4-neon-xhigh');
   assert.equal(modelRoute(models, 'other').slug(), 'other-medium');
   assert.throws(() => modelRoute(models, 'other').slug('high'), { code: 'UNSUPPORTED_REASONING_EFFORT' });
@@ -185,7 +185,7 @@ test('old slug keeps its exact stored ID and default; hidden routes still resolv
   const adapter = new AgyAdapter({ directory: '.', settings: { hiddenModels: ['gemini-4-neon'] }, records: {} });
   adapter.modelCache = models;
   assert.ok(!(await adapter.listModels('agy')).some(model => model.id === 'gemini-4-neon'));
-  assert.equal((await adapter.resolveModel('agy', 'gemini-4-neon')).reasoning.defaultEffort, 'high');
+  assert.equal((await adapter.resolveModel('agy', 'gemini-4-neon')).reasoning.defaultEffort, 'medium');
   assert.equal((await adapter.resolveModel('agy', 'gemini-4-neon-low')).reasoning.defaultEffort, 'low');
 });
 

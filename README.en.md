@@ -16,7 +16,7 @@ Model usage and quota belong to your own agy account. agy manages its tools, wor
 
 ### Models, quota, and display settings
 
-- The DSH model picker lists model families and their available thinking levels. The default is `High`, or the highest regular level if `High` is unavailable (`Medium`, then `Low`); `XHigh` is used when it is the only level. Models with zero or one fixed level have no extra control. Sessions using old IDs such as `gemini-3.8-flash-low` keep their original level.
+- The DSH model picker lists model families and their available thinking levels. The default is `Medium`, or the highest regular level if `Medium` is unavailable (`High`, then `Low`); `XHigh` is used when it is the only level. Models with zero or one fixed level have no extra control. Sessions using old IDs such as `gemini-3.8-flash-low` keep their original level.
 - In **Settings → Antigravity CLI**, version, quota, and models refresh independently. The settings and last successful readings can be shown before a refresh completes. Sign-in status is based on the result of `/usage`.
 - **Model visibility** defaults to all models shown. You can hide a family without changing an existing session. Keep at least one visible; **Select all (reset)** followed by Save restores the full list.
 - Models appear in the picker as `agy-` plus the original name (for example `agy-Gemini 4 Neon`); internal model IDs are unchanged.
