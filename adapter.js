@@ -515,7 +515,7 @@ export class AgyAdapter {
           turn.asking += 1;
           try { return await (async () => {
           try {
-            const decision = await this.ask(auxiliary ? undefined : agent, { title, detail, options, toolName: upstream.name }, permissionSignal);
+            const decision = await this.ask(auxiliary ? undefined : agent, { title, detail, options, toolName: upstream.name, cwd, toolCall: upstream }, permissionSignal);
             if (permissionSignal.aborted) return { outcome: 'cancelled' };
             if (decision) {
               // With tool lines shown, an auto-allow notice only repeats the line above it.
