@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
         mode: 'agy 模式', modeChoose: '默认（由 CLI 决定）', modeHelp: '仅切换 agy 的原生模式。Auto 可能在不询问的情况下执行操作。',
         default: '默认', 'accept-edits': '接受编辑', auto: '自动（可能不询问）', plan: '计划',
         executable: 'agy 可执行文件路径', executableHint: '留空先探测 ~/.local/bin/agy，再尝试系统 PATH。当前使用：{file}',
-        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaFailed: '额度读取失败', quotaHour: '5小时', quotaWeek: '每周', quotaRemaining: '剩余 {percent}%',
+        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaHour: '5小时', quotaWeek: '每周', quotaRemaining: '剩余 {percent}%',
         linkBroken: 'agy 会话链接已损坏：{why}。为避免多耗额度，不会自动新建 agy 会话。', rebuild: '重建对话', rebuilding: '正在确认…', rebuildApproved: '已允许重建：请重试上一条消息或重新发送，将新建 agy 会话并回放可见历史。',
       },
       en: {
@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
         mode: 'agy mode', modeChoose: 'CLI default', modeHelp: 'Changes the native agy mode only. Auto may act without asking.',
         default: 'Default', 'accept-edits': 'Accept edits', auto: 'Auto (may not ask)', plan: 'Plan',
         executable: 'agy executable path', executableHint: 'Leave blank to try ~/.local/bin/agy first, then PATH. In use: {file}',
-        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaFailed: 'Could not read quota', quotaHour: '5h', quotaWeek: 'Weekly', quotaRemaining: '{percent}% left',
+        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaHour: '5h', quotaWeek: 'Weekly', quotaRemaining: '{percent}% left',
         linkBroken: 'The agy session link is broken: {why}. To avoid extra quota use, no new agy session is created automatically.', rebuild: 'Rebuild conversation', rebuilding: 'Confirming…', rebuildApproved: 'Rebuild allowed: retry the last message or send again; a new agy session will be created with the visible history replayed.',
       },
     };
@@ -69,12 +69,17 @@ window.__ModuleLoader__.load({
       return result.value;
     }
 
+    const autoResources = ['version', 'models'];
     const resources = ['version', 'quota', 'models'];
-    const starting = () => Object.fromEntries(resources.map(key => [key, { loading: true }]));
+    const starting = (includeQuota = false) => ({
+      version: { loading: true },
+      models: { loading: true },
+      quota: includeQuota ? { loading: true } : {},
+    });
     let panelCache;
     function Panel({ t }) {
       const [data, setData] = React.useState(() => panelCache);
-      const [feeds, setFeeds] = React.useState(starting);
+      const [feeds, setFeeds] = React.useState(() => starting(false));
       const [draft, setDraft] = React.useState({});
       const [modelDraft, setModelDraft] = React.useState(null);
       const [refreshNo, refresh] = React.useReducer(value => value + 1, 0);
@@ -82,12 +87,16 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = React.useState();
       const pathId = React.useId();
       const activeRead = React.useRef();
+      const manualQuota = React.useRef(false);
       React.useEffect(() => { if (data) panelCache = data; }, [data]);
       React.useEffect(() => {
         const controller = new AbortController();
         activeRead.current = controller;
         const { signal } = controller;
-        setFeeds(starting());
+        const includeQuota = manualQuota.current;
+        manualQuota.current = false;
+        const targets = includeQuota ? resources : autoResources;
+        setFeeds(starting(includeQuota));
         // The metadata endpoint reads only in-memory state. Once it settles,
         // each subprocess result is shown independently, with prior data intact.
         async function load() {
@@ -98,7 +107,7 @@ window.__ModuleLoader__.load({
             if (!signal.aborted) setStatus({ error: error.message });
           }
           if (signal.aborted) return;
-          for (const key of resources) {
+          for (const key of targets) {
             void request(key, { signal }).then(value => {
               if (signal.aborted) return;
               setData(data => ({ ...data, [key]: value }));
@@ -173,13 +182,14 @@ window.__ModuleLoader__.load({
         !status?.target && notice(status),
         h('section', { className: 'dagy-card' },
           h('div', { className: 'dagy-row' }, h('h3', null, t('status')),
-            h('button', { type: 'button', disabled: busy || resources.every(key => feeds[key].loading), onClick: () => { setStatus(undefined); refresh(); } }, t('refresh'))),
+            h('button', { type: 'button', disabled: busy || feeds.quota.loading || autoResources.every(key => feeds[key].loading), onClick: () => { manualQuota.current = true; setStatus(undefined); refresh(); } }, t('refresh'))),
           h('dl', { className: 'dagy-fields' },
             field('version', h(React.Fragment, null, data?.version?.value ?? '—', feedNotice('version'))),
             field('login', feeds.quota.loading && !rows.length ? '—' : t(login)),
             field('process', data?.process ? t(data.process) : '—')),
           login === 'signInRequired' && h('p', null, t('loginHelp')),
           h('h4', null, t('quota')), feedNotice('quota'),
+          !rows.length && !feeds.quota.loading && !feeds.quota.error && h('p', null, t('quotaIdle')),
           !!rows.length && h('div', null, h('div', { className: 'dagy-cols' }, ['gemini', 'claudeGpt'].map(group => h('section', { key: group }, h('strong', null, t(group)),
             ...rows.filter(row => row.group === group).sort((a, b) => (a.period === 'fiveHours') - (b.period === 'fiveHours')).map(row => h('div', { className: 'dagy-period', key: row.period },
               h('div', { className: 'dagy-row' }, h('span', null, t(row.period)), h('strong', null, `${row.remaining}%`)),
@@ -252,14 +262,10 @@ window.__ModuleLoader__.load({
       return !sessionId || delegated || provider && provider !== 'agy' ? null : h(ModeSelect, { key: sessionId, t, sessionId, projection: provider, running });
     }
 
-    let quotaCache, quotaInflight, quotaFailedAt = 0;
-    function loadQuota(force, auto = false) {
-      const now = Date.now();
-      if (!force && quotaCache && now - quotaCache.at < 120000) return Promise.resolve(quotaCache);
-      if (auto && quotaFailedAt && now - quotaFailedAt < 60000) return Promise.resolve(quotaCache);
+    let quotaCache, quotaInflight;
+    function loadQuota() {
       quotaInflight ??= request('quota').then(
-        result => { quotaFailedAt = 0; return (quotaCache = { rows: result.value, at: Date.now() }); },
-        cause => { quotaFailedAt = Date.now(); throw cause; },
+        result => (quotaCache = { rows: result.value, at: Date.now() }),
       ).finally(() => { quotaInflight = undefined; });
       return quotaInflight;
     }
@@ -276,28 +282,27 @@ window.__ModuleLoader__.load({
       .dagy-q-btn:hover:enabled { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
       .dagy-q-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); }
       .dagy-q-btn[data-busy] svg { animation:dagy-spin 1s linear infinite; }
+      .dagy-q-idle { color:var(--dsw-alias-label-tertiary); }
       .dagy-q-err { color:var(--dsw-alias-state-error-primary); }
       @keyframes dagy-spin { to { transform:rotate(360deg); } }
     `;
     const quotaColor = remaining => remaining < 10 ? 'var(--dsw-alias-state-error-primary)' : remaining < 30 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)';
 
-    function QuotaStrip({ t, sessionId, model, running }) {
+    function QuotaStrip({ t, sessionId, model }) {
       const [data, setData] = React.useState(() => quotaCache);
       const [error, setError] = React.useState();
       const [loading, setLoading] = React.useState(false);
       const [collapsed, setCollapsed] = React.useState(false);
       const [lift, setLift] = React.useState(0);
       const stripRef = React.useRef(null);
-      const wasRunning = React.useRef(running);
-      const load = React.useCallback((force, auto = false) => {
-        if (auto && quotaFailedAt && Date.now() - quotaFailedAt < 60000) return;
+      const load = React.useCallback(() => {
         setLoading(true);
-        loadQuota(force, auto).then(
+        setError(undefined);
+        loadQuota().then(
           value => { if (value) setData(value); setError(undefined); },
           cause => setError(cause.message),
         ).finally(() => setLoading(false));
       }, []);
-      React.useEffect(() => { load(false, true); }, [load]);
       React.useEffect(() => { setCollapsed(false); setLift(0); }, [sessionId]);
       React.useEffect(() => {
         if (collapsed) return undefined;
@@ -349,13 +354,6 @@ window.__ModuleLoader__.load({
         document.addEventListener('scroll', onScroll, { capture: true, passive: true });
         return () => document.removeEventListener('scroll', onScroll, { capture: true });
       }, []);
-      React.useEffect(() => {
-        const finished = wasRunning.current && !running;
-        wasRunning.current = running;
-        if (!finished) return undefined;
-        const timer = setTimeout(() => load(true, true), 1500);
-        return () => clearTimeout(timer);
-      }, [running, load]);
       const current = /gemini/i.test(model ?? '') ? 'gemini' : /claude|gpt|opus|sonnet/i.test(model ?? '') ? 'claudeGpt' : undefined;
       const rows = data?.rows ?? [];
       return h('div', { ref: stripRef, className: 'dagy-q', role: 'group', 'aria-label': t('quotaLabel'), style: !collapsed && lift ? { paddingBottom: `${4 + lift}px` } : undefined, ...(collapsed ? { 'data-collapsed': '', 'aria-hidden': true } : {}) },
@@ -373,8 +371,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dagy-q-num', style: { color: quotaColor(row.remaining) } }, `${row.remaining}%`))));
         }),
         error && h('span', { className: 'dagy-q-err', role: 'alert', title: error }, t('quotaFailed')),
-        !rows.length && !error && loading && h('span', null, t('loading')),
-        h('button', { type: 'button', className: 'dagy-q-btn', title: t('quotaRefresh'), 'aria-label': t('quotaRefresh'), disabled: loading, ...(loading ? { 'data-busy': '' } : {}), onClick: () => load(true) },
+        !rows.length && !error && h('span', { className: loading ? undefined : 'dagy-q-idle' }, t(loading ? 'loading' : 'quotaIdle')),
+        h('button', { type: 'button', className: 'dagy-q-btn', title: t('quotaRefresh'), 'aria-label': t('quotaRefresh'), disabled: loading, ...(loading ? { 'data-busy': '' } : {}), onClick: load },
           h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
             h('path', { d: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7' }))));
     }
@@ -383,9 +381,8 @@ window.__ModuleLoader__.load({
       const provider = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.provider);
       const model = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.model);
       const preset = useProjection('agentPreset', state => state);
-      const running = useSession(state => state.running);
       const delegated = useSession(state => state.subagent != null);
-      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaStrip, { t, sessionId, model, running });
+      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaStrip, { t, sessionId, model });
     }
 
     function LinkBanner({ t, sessionId, useSession, useProjection }) {
