@@ -34,6 +34,26 @@ test('CLI TSV parses four expiry times, rejects schema changes', () => {
   assert.throws(() => parseQuota(quotaTsv + '\n' + quotaTsv), /Duplicate/);
 });
 
+test('parseQuota accepts empty resetAt at full quota and normalizes it to null', () => {
+  // Real `agy usage` output: exhausted/unused groups at 100% carry an empty 4th column.
+  const real = [
+    'Gemini Models\tWeekly Limit Remaining\t72%\t2026-12-14T08:06:28Z',
+    'Gemini Models\tFive Hour Limit Remaining\t91%\t2026-12-09T06:50:47Z',
+    'Claude and GPT models\tWeekly Limit Remaining\t100%\t',
+    'Claude and GPT models\tFive Hour Limit Remaining\t100%\t',
+  ].join('\n');
+  const rows = parseQuota(real);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].resetAt, '2026-12-14T08:06:28Z');
+  assert.equal(rows[1].resetAt, '2026-12-09T06:50:47Z');
+  assert.equal(rows[2].remaining, 100);
+  assert.equal(rows[2].resetAt, null);
+  assert.equal(rows[3].remaining, 100);
+  assert.equal(rows[3].resetAt, null);
+  // A non-empty but invalid date must still be rejected.
+  assert.throws(() => parseQuota(real.replace('2026-12-14T08:06:28Z', 'not-a-date')), /TSV/);
+});
+
 const models = parseModels([
   'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)', 'gemini-4-neon-medium\tGemini 4 Neon (Medium)',
   'gemini-4-neon-high\tGemini 4 Neon (High)', 'gemini-4-neon-low\tGemini 4 Neon (Low)',

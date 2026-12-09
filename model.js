@@ -72,14 +72,15 @@ export function parseQuota(tsv) {
     const [name, metric, percent, resetAt, extra] = line.split('\t');
     const group = groups[name], period = periods[metric];
     const remaining = Number(percent?.slice(0, -1));
+    const resetValue = resetAt || null;
     if (!Object.hasOwn(groups, name) || !Object.hasOwn(periods, metric) || !/^\d+(?:\.\d+)?%$/.test(percent)
-      || remaining < 0 || remaining > 100 || !Number.isFinite(Date.parse(resetAt)) || extra !== undefined) {
+      || remaining < 0 || remaining > 100 || (resetValue !== null && !Number.isFinite(Date.parse(resetValue))) || extra !== undefined) {
       throw new Error('Unexpected `agy usage` TSV');
     }
     const key = `${group}/${period}`;
     if (seen.has(key)) throw new Error(`Duplicate agy quota row: ${key}`);
     seen.add(key);
-    return { group, period, remaining, resetAt };
+    return { group, period, remaining, resetAt: resetValue };
   });
   if (rows.length !== 4) throw new Error('Expected four agy quota rows');
   return rows;
