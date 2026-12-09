@@ -1,3 +1,12 @@
+> **Fork 声明**
+>
+> - 本仓库为 [xty13114150041/dsh-agy-bridge](https://github.com/xty13114150041/dsh-agy-bridge) 的个人维护 Fork（包名：`dsh-agy-bridge-fork`，版本：`0.2.0-fork.1`）。
+> - 上游基线 commit：`38d2ac0c74b100164fb33ad705091799a277a4a9`。
+> - 相对上游的本地修复分布在 5 个文件：`client.js`、`host.js`、`adapter.js`、`model.js` 以及 `storage.js`（Windows 并发迁移修复，详见提交记录与 diff）。
+> - 安装 spec：`github:LMHanShan/dsh-agy-bridge-fork#main`
+> - **冲突提示**：本 Fork 保留了 `cordis.patch.yml` 中的插件 `id: dsh-agy-bridge` 与 `preset-agy` 条目，**不可与上游 `dsh-agy-bridge` 同时安装**；切换前请先在 DSH 插件管理页卸载旧版 `dsh-agy-bridge`。
+
+---
 # dsh-agy-bridge
 
 中文 | [English](README.en.md)

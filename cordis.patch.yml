@@ -1,6 +1,6 @@
 - insert:
     - id: dsh-agy-bridge
-      name: dsh-agy-bridge
+      name: dsh-agy-bridge-fork
       config: {}
     # An Agent mode with no child plugins: no DSH prompt, tools, or instruction
     # files. Hooks and other global plugins still apply to the conversation.
