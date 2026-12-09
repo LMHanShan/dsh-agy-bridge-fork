@@ -11,11 +11,16 @@ const errorFinish = (code, message) => ({ kind: 'error', failure: { code, messag
 // agy sometimes completes the prompt with its own fatal error as the answer text instead of failing the request.
 const upstreamFailure = text => /^⚠?\s*failed to construct executor:\s*(.+)$/i.exec(text.trim())?.[1];
 const invalid = message => Object.assign(new Error(message), { code: 'INVALID_REQUEST' });
-const defaultBinary = path.join(homedir(), '.local/bin/agy');
+const defaultBinaries = process.platform === 'win32'
+  ? [
+      path.join(process.env.LOCALAPPDATA || path.join(homedir(), 'AppData', 'Local'), 'agy', 'bin', 'agy.exe'),
+      path.join(homedir(), '.local', 'bin', 'agy.exe'),
+    ]
+  : [path.join(homedir(), '.local/bin/agy')];
 
 export function normalizeExecutable(value = '') {
   if (typeof value !== 'string') throw invalid('agy executable path must be a string');
-  const file = value.trim().replace(/^~\//, `${homedir()}/`);
+  const file = value.trim().replace(/^~[\\/]/, `${homedir()}${path.sep}`);
   if (file && !path.isAbsolute(file)) throw invalid('请输入 agy 的绝对路径，或留空自动探测。');
   return file;
 }
@@ -67,8 +72,12 @@ export class AgyAdapter {
 
   binary() {
     if (this.settings.executable) return this.settings.executable;
-    try { accessSync(defaultBinary, constants.X_OK); return defaultBinary; }
-    catch { return 'agy'; }
+    const mode = process.platform === 'win32' ? constants.F_OK : constants.X_OK;
+    for (const candidate of defaultBinaries) {
+      try { accessSync(candidate, mode); return candidate; }
+      catch {}
+    }
+    return 'agy';
   }
 
   async configure(settings, save) {
@@ -229,7 +238,15 @@ export class AgyAdapter {
     return { type: 'image', data: Buffer.from(image.data).toString('base64'), mimeType: image.mediaType };
   }
 
-  quota(cwd) { return runAgy(this.binary(), ['-p', '/usage'], cwd ? { cwd } : undefined).then(parseQuota); }
+  async quota(cwd) {
+    const opts = cwd ? { cwd } : undefined;
+    try {
+      return parseQuota(await runAgy(this.binary(), ['usage'], opts));
+    } catch (error) {
+      if (!/unknown (?:sub)?command|unrecognized/i.test(error?.message || '')) throw error;
+      return parseQuota(await runAgy(this.binary(), ['-p', '/usage'], opts));
+    }
+  }
   version() { return runAgy(this.binary(), ['--version']); }
 
   async open(client, cwd, record, reuse, signal) {

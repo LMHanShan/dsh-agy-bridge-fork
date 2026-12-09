@@ -73,9 +73,9 @@ export async function apply(ctx, config = {}) {
   }
   const quota = async ({ signal }) => {
     signal.throwIfAborted();
-    const rows = await adapter.quota();
+    const rows = (await adapter.quota()).sort((a, b) => (a.group === 'claudeGpt') - (b.group === 'claudeGpt') || (a.period === 'fiveHours') - (b.period === 'fiveHours'));
     const labels = { gemini: 'Gemini', claudeGpt: 'Claude / GPT', fiveHours: '5 小时', week: '每周' };
-    return success(rows.map(row => `${labels[row.group]} · ${labels[row.period]}：剩余 ${row.remaining}%（${new Date(row.resetAt).toLocaleString()} 重置，主机时区）`).join('\n'));
+    return success(rows.map(row => `${labels[row.group]} · ${labels[row.period]}：剩余 ${row.remaining}%（${Date.parse(row.resetAt) > 0 ? `${new Date(row.resetAt).toLocaleString()} 重置，主机时区` : '满额，尚未使用'}）`).join('\n'));
   };
   register('usage', '查看 Antigravity 的 5 小时和每周额度', quota);
   register('quota', '查看 Antigravity 额度（/usage 的别名）', quota);

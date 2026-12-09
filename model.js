@@ -74,7 +74,7 @@ export function parseQuota(tsv) {
     const remaining = Number(percent?.slice(0, -1));
     if (!Object.hasOwn(groups, name) || !Object.hasOwn(periods, metric) || !/^\d+(?:\.\d+)?%$/.test(percent)
       || remaining < 0 || remaining > 100 || !Number.isFinite(Date.parse(resetAt)) || extra !== undefined) {
-      throw new Error('Unexpected `agy -p /usage` TSV');
+      throw new Error('Unexpected `agy usage` TSV');
     }
     const key = `${group}/${period}`;
     if (seen.has(key)) throw new Error(`Duplicate agy quota row: ${key}`);

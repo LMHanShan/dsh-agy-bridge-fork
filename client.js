@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
         status: '状态与额度', settings: '设置', toolActivity: '在对话中显示 agy 工具活动', toolActivityHint: '关闭后不显示工具进度行；权限询问和提示仍然显示。',
         version: '版本', login: '登录', signedIn: '已登录（额度读取成功）', signInRequired: '需要登录', unknown: '未确认',
         loginHelp: '请在终端运行 agy 或 agy acp --login，然后刷新。', process: 'ACP 进程', idle: '尚未启动（按需启动）', starting: '启动中', running: '运行中', stopped: '已退出（下次自动启动）',
-        quota: '额度剩余', gemini: 'Gemini 模型', claudeGpt: 'Claude 和 GPT 模型', fiveHours: '5 小时', week: '每周', reset: '{at} 重置（本地时间）',
+        quota: '额度剩余', gemini: 'Gemini 模型', claudeGpt: 'Claude 和 GPT 模型', fiveHours: '5 小时', week: '每周', reset: '{at} 重置（本地时间）', resetUnused: '满额（尚未使用）',
         models: '模型显示管理', modelHint: '勾选要出现在 DSH 模型选择器中的模型。隐藏不影响已使用该模型的会话，至少保留一个。',
         visibleCount: '已选 {shown}/{total}', selectAll: '全选（恢复默认）', discardModels: '撤销修改', saveModels: '保存模型显示', savedModels: '模型显示已保存。',
         low: '低', medium: '中', high: '高', xhigh: '极高', fixedEffort: '固定档位：{effort}',
@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
         status: 'Status and quota', settings: 'Settings', toolActivity: 'Show agy tool activity in chat', toolActivityHint: 'Hide tool progress lines without hiding permission questions or notices.',
         version: 'Version', login: 'Sign-in', signedIn: 'Signed in (quota available)', signInRequired: 'Sign-in required', unknown: 'Not confirmed',
         loginHelp: 'Run agy or agy acp --login in a terminal, then refresh.', process: 'ACP process', idle: 'Not started (starts on demand)', starting: 'Starting', running: 'Running', stopped: 'Stopped (restarts on demand)',
-        quota: 'Remaining quota', gemini: 'Gemini models', claudeGpt: 'Claude and GPT models', fiveHours: '5 hours', week: 'Weekly', reset: 'Resets {at} (local time)',
+        quota: 'Remaining quota', gemini: 'Gemini models', claudeGpt: 'Claude and GPT models', fiveHours: '5 hours', week: 'Weekly', reset: 'Resets {at} (local time)', resetUnused: 'Full (unused)',
         models: 'Model visibility', modelHint: 'Check the models you want in the DSH model picker. Hiding a model does not change existing sessions. Keep at least one visible.',
         visibleCount: '{shown} of {total} selected', selectAll: 'Select all (reset)', discardModels: 'Discard changes', saveModels: 'Save visibility', savedModels: 'Model visibility saved.',
         low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', fixedEffort: 'Fixed effort: {effort}',
@@ -181,10 +181,10 @@ window.__ModuleLoader__.load({
           login === 'signInRequired' && h('p', null, t('loginHelp')),
           h('h4', null, t('quota')), feedNotice('quota'),
           !!rows.length && h('div', null, h('div', { className: 'dagy-cols' }, ['gemini', 'claudeGpt'].map(group => h('section', { key: group }, h('strong', null, t(group)),
-            ...rows.filter(row => row.group === group).map(row => h('div', { className: 'dagy-period', key: row.period },
+            ...rows.filter(row => row.group === group).sort((a, b) => (a.period === 'fiveHours') - (b.period === 'fiveHours')).map(row => h('div', { className: 'dagy-period', key: row.period },
               h('div', { className: 'dagy-row' }, h('span', null, t(row.period)), h('strong', null, `${row.remaining}%`)),
               h('progress', { 'aria-label': `${t(row.group)} ${t(row.period)}`, value: row.remaining, max: 100 }),
-              h('small', null, t('reset', { at: new Date(row.resetAt).toLocaleString() }))))))))),
+              h('small', null, Date.parse(row.resetAt) > 0 ? t('reset', { at: new Date(row.resetAt).toLocaleString() }) : t('resetUnused'))))))))),
         h('section', { className: 'dagy-card' }, h('h3', null, t('settings')),
           h('form', { className: 'dagy-setting', onSubmit: saveSettings },
             h('label', { htmlFor: pathId }, t('executable')),
@@ -252,25 +252,27 @@ window.__ModuleLoader__.load({
       return !sessionId || delegated || provider && provider !== 'agy' ? null : h(ModeSelect, { key: sessionId, t, sessionId, projection: provider, running });
     }
 
-    let quotaCache, quotaInflight;
-    function loadQuota(force) {
-      if (!force && quotaCache && Date.now() - quotaCache.at < 120000) return Promise.resolve(quotaCache);
+    let quotaCache, quotaInflight, quotaFailedAt = 0;
+    function loadQuota(force, auto = false) {
+      const now = Date.now();
+      if (!force && quotaCache && now - quotaCache.at < 120000) return Promise.resolve(quotaCache);
+      if (auto && quotaFailedAt && now - quotaFailedAt < 60000) return Promise.resolve(quotaCache);
       quotaInflight ??= request('quota').then(
-        result => (quotaCache = { rows: result.value, at: Date.now() }),
+        result => { quotaFailedAt = 0; return (quotaCache = { rows: result.value, at: Date.now() }); },
+        cause => { quotaFailedAt = Date.now(); throw cause; },
       ).finally(() => { quotaInflight = undefined; });
       return quotaInflight;
     }
     const quotaCss = `
-      .dagy-q { display:flex; align-items:center; gap:14px; flex-wrap:nowrap; overflow:hidden; white-space:nowrap; box-sizing:border-box; width:calc(100% - 2 * var(--dsh-composer-side-clearance, 16px)); max-width:var(--dsh-composer-card-max-width, 952px); margin:0 auto; padding:2px 14px; background:transparent; color:var(--dsw-alias-label-secondary); font-size:11px; line-height:14px; }
-      .dagy-q-head { display:flex; align-items:center; gap:4px; flex:none; color:var(--dsw-alias-label-tertiary); font-weight:600; }
-      .dagy-q-group { display:flex; align-items:center; gap:8px; flex:none; transition:opacity .15s; }
-      .dagy-q-group[data-dim] { opacity:.55; }
+      .dagy-q { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; box-sizing:border-box; width:calc(100% - 2 * var(--dsh-composer-side-clearance, 16px)); max-width:var(--dsh-composer-card-max-width, 952px); margin:0 auto 4px; padding:4px 14px; max-height:110px; opacity:1; overflow:hidden; background:transparent; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; transition:max-height .2s ease, opacity .18s ease, margin-bottom .2s ease, padding .2s ease; }
+      .dagy-q[data-collapsed] { max-height:0 !important; opacity:0; margin-bottom:0 !important; padding-top:0 !important; padding-bottom:0 !important; pointer-events:none; }
+      .dagy-q-head { display:flex; align-items:center; gap:4px; flex:none; color:var(--dsw-alias-label-tertiary); font-weight:500; white-space:nowrap; }
+      .dagy-q-group { display:flex; align-items:center; gap:8px; flex:none; white-space:nowrap; transition:opacity .15s; }
+      .dagy-q-group[data-dim] { opacity:.68; }
       .dagy-q-name { color:var(--dsw-alias-label-primary); font-weight:600; }
       .dagy-q-item { display:flex; align-items:center; gap:4px; }
-      .dagy-q-track { width:36px; height:5px; border-radius:3px; overflow:hidden; background:var(--dsw-alias-bg-layer-3); }
-      .dagy-q-fill { height:100%; border-radius:3px; transition:width .3s; }
-      .dagy-q-num { min-width:26px; font-variant-numeric:tabular-nums; color:var(--dsw-alias-label-primary); }
-      .dagy-q-btn { margin-left:auto; display:inline-grid; place-items:center; width:20px; height:20px; flex:none; padding:0; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; }
+      .dagy-q-num { font-variant-numeric:tabular-nums; font-weight:600; }
+      .dagy-q-btn { margin-left:auto; display:inline-grid; place-items:center; width:22px; height:22px; flex:none; padding:0; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; }
       .dagy-q-btn:hover:enabled { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
       .dagy-q-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); }
       .dagy-q-btn[data-busy] svg { animation:dagy-spin 1s linear infinite; }
@@ -279,43 +281,96 @@ window.__ModuleLoader__.load({
     `;
     const quotaColor = remaining => remaining < 10 ? 'var(--dsw-alias-state-error-primary)' : remaining < 30 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)';
 
-    function QuotaStrip({ t, model, running }) {
+    function QuotaStrip({ t, sessionId, model, running }) {
       const [data, setData] = React.useState(() => quotaCache);
       const [error, setError] = React.useState();
       const [loading, setLoading] = React.useState(false);
+      const [collapsed, setCollapsed] = React.useState(false);
+      const [lift, setLift] = React.useState(0);
+      const stripRef = React.useRef(null);
       const wasRunning = React.useRef(running);
-      const load = React.useCallback(force => {
+      const load = React.useCallback((force, auto = false) => {
+        if (auto && quotaFailedAt && Date.now() - quotaFailedAt < 60000) return;
         setLoading(true);
-        loadQuota(force).then(
-          value => { setData(value); setError(undefined); },
+        loadQuota(force, auto).then(
+          value => { if (value) setData(value); setError(undefined); },
           cause => setError(cause.message),
         ).finally(() => setLoading(false));
       }, []);
-      React.useEffect(() => { load(false); }, [load]);
+      React.useEffect(() => { load(false, true); }, [load]);
+      React.useEffect(() => { setCollapsed(false); setLift(0); }, [sessionId]);
+      React.useEffect(() => {
+        if (collapsed) return undefined;
+        let raf = requestAnimationFrame(() => {
+          const strip = stripRef.current;
+          if (!strip) return;
+          const sr = strip.getBoundingClientRect();
+          if (sr.height <= 0 || sr.width <= 0) return;
+          let node = strip;
+          let overlap = 0;
+          for (let i = 0; i < 4 && node && node !== document.body; i++, node = node.parentElement) {
+            const next = node.nextElementSibling;
+            if (!next) continue;
+            const nr = next.getBoundingClientRect();
+            if (nr.height > 20 && nr.right > sr.left && nr.left < sr.right) {
+              const rawBottom = sr.bottom - lift;
+              overlap = Math.ceil(rawBottom - nr.top);
+              break;
+            }
+          }
+          const target = overlap > 0 ? Math.min(36, overlap + 8) : 0;
+          setLift(prev => (prev === target ? prev : target));
+        });
+        return () => cancelAnimationFrame(raf);
+      }, [sessionId, data, error, collapsed, lift]);
+      React.useEffect(() => {
+        const lastTop = new WeakMap();
+        let lockUntil = 0;
+        const onScroll = event => {
+          const el = event.target;
+          const strip = stripRef.current;
+          if (!strip || !(el instanceof HTMLElement) || strip.contains(el)) return;
+          if (el.matches('textarea, input, select')) return;
+          if (el.scrollHeight <= el.clientHeight + 20) return;
+          const sr = strip.getBoundingClientRect();
+          const er = el.getBoundingClientRect();
+          if (sr.width > 0 && (er.right <= sr.left || er.left >= sr.right)) return;
+          const top = el.scrollTop;
+          const prev = lastTop.get(el);
+          lastTop.set(el, top);
+          if (prev === undefined || Date.now() < lockUntil) return;
+          const distFromBottom = el.scrollHeight - el.clientHeight - top;
+          if (top < prev - 4 && distFromBottom > 32) {
+            setCollapsed(c => { if (!c) lockUntil = Date.now() + 260; return true; });
+          } else if (distFromBottom <= 24 || top > prev + 12) {
+            setCollapsed(c => { if (c) lockUntil = Date.now() + 260; return false; });
+          }
+        };
+        document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+        return () => document.removeEventListener('scroll', onScroll, { capture: true });
+      }, []);
       React.useEffect(() => {
         const finished = wasRunning.current && !running;
         wasRunning.current = running;
         if (!finished) return undefined;
-        const timer = setTimeout(() => load(true), 1500);
+        const timer = setTimeout(() => load(true, true), 1500);
         return () => clearTimeout(timer);
       }, [running, load]);
       const current = /gemini/i.test(model ?? '') ? 'gemini' : /claude|gpt|opus|sonnet/i.test(model ?? '') ? 'claudeGpt' : undefined;
       const rows = data?.rows ?? [];
-      return h('div', { className: 'dagy-q', role: 'group', 'aria-label': t('quotaLabel') },
+      return h('div', { ref: stripRef, className: 'dagy-q', role: 'group', 'aria-label': t('quotaLabel'), style: !collapsed && lift ? { paddingBottom: `${4 + lift}px` } : undefined, ...(collapsed ? { 'data-collapsed': '', 'aria-hidden': true } : {}) },
         h('style', null, quotaCss),
         h('span', { className: 'dagy-q-head' },
           h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
             h('path', { d: 'M12 3v18M5 9l7-6 7 6M5 15l7 6 7-6' })), t('quotaLabel')),
         ['gemini', 'claudeGpt'].map(group => {
-          const items = rows.filter(row => row.group === group);
+          const items = rows.filter(row => row.group === group).sort((a, b) => (a.period === 'fiveHours') - (b.period === 'fiveHours'));
           if (!items.length) return null;
           return h('div', { key: group, className: 'dagy-q-group', ...(current && current !== group ? { 'data-dim': '' } : {}) },
             h('span', { className: 'dagy-q-name' }, t(group === 'gemini' ? 'gemini' : 'claudeGpt').replace(/ ?(模型|models)$/i, '')),
-            items.map(row => h('span', { key: row.period, className: 'dagy-q-item', title: `${t(row.period === 'week' ? 'week' : 'fiveHours')} · ${t('reset', { at: new Date(row.resetAt).toLocaleString() })}` },
+            items.map(row => h('span', { key: row.period, className: 'dagy-q-item', title: `${t(row.period === 'week' ? 'week' : 'fiveHours')} · ${Date.parse(row.resetAt) > 0 ? t('reset', { at: new Date(row.resetAt).toLocaleString() }) : t('resetUnused')}` },
               h('span', null, t(row.period === 'week' ? 'quotaWeek' : 'quotaHour')),
-              h('span', { className: 'dagy-q-track', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': row.remaining, 'aria-label': `${t(group)} ${t(row.period)}` },
-                h('span', { className: 'dagy-q-fill', style: { display: 'block', width: `${row.remaining}%`, background: quotaColor(row.remaining) } })),
-              h('span', { className: 'dagy-q-num' }, `${row.remaining}%`))));
+              h('span', { className: 'dagy-q-num', style: { color: quotaColor(row.remaining) } }, `${row.remaining}%`))));
         }),
         error && h('span', { className: 'dagy-q-err', role: 'alert', title: error }, t('quotaFailed')),
         !rows.length && !error && loading && h('span', null, t('loading')),
@@ -330,7 +385,7 @@ window.__ModuleLoader__.load({
       const preset = useProjection('agentPreset', state => state);
       const running = useSession(state => state.running);
       const delegated = useSession(state => state.subagent != null);
-      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaStrip, { t, model, running });
+      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaStrip, { t, sessionId, model, running });
     }
 
     function LinkBanner({ t, sessionId, useSession, useProjection }) {
