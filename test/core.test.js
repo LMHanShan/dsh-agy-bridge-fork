@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addUsage, frameReader } from '../acp.js';
-import { AgyAdapter, normalizeSettings } from '../adapter.js';
+import { AgyAdapter, UNSUPPORTED_JSON_FLAG, UNSUPPORTED_USAGE_SUBCOMMAND, normalizeSettings } from '../adapter.js';
 import { createPermissionBridge } from '../permission.js';
-import { LinkFixer, describeSteps, describeTool, elicitationQuestions, elicitationResult, failureOf, modelModalities, modelRoute, parseModels, parseQuota, planPrompt, renderHistory, tokenUsage, validateHiddenModels } from '../model.js';
+import { LinkFixer, describeSteps, describeTool, elicitationQuestions, elicitationResult, failureOf, modelModalities, modelRoute, parseModels, parseQuota, parseQuotaJson, planPrompt, renderHistory, tokenUsage, validateHiddenModels } from '../model.js';
 
 const message = (id, role, text, kind = role) => ({ id, role, source: { kind }, content: [{ type: 'text', text }] });
 const user = (id, text, kind) => message(id, 'user', text, kind);
@@ -52,6 +52,101 @@ test('parseQuota accepts empty resetAt at full quota and normalizes it to null',
   assert.equal(rows[3].resetAt, null);
   // A non-empty but invalid date must still be rejected.
   assert.throws(() => parseQuota(real.replace('2026-12-14T08:06:28Z', 'not-a-date')), /TSV/);
+});
+
+test('parseQuotaJson parses structured usage JSON with round rounding and missing reset_time', () => {
+  const payload = {
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            id: 'gemini',
+            buckets: [
+              { id: 'gemini-weekly', remaining_fraction: 0.704734206199646, reset_time: '2026-12-14T08:06:28Z' },
+              { id: 'gemini-5h', remaining_fraction: 0.8573843836784363, reset_time: '2026-12-09T06:50:47Z' },
+            ],
+          },
+          {
+            id: '3p',
+            buckets: [
+              { id: '3p-weekly', remaining_fraction: 1 },
+              { id: '3p-5h', remaining_fraction: 1 },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const rows = parseQuotaJson(JSON.stringify(payload));
+  assert.deepEqual(rows, [
+    { group: 'gemini', period: 'week', remaining: 70, resetAt: '2026-12-14T08:06:28Z' },
+    { group: 'gemini', period: 'fiveHours', remaining: 86, resetAt: '2026-12-09T06:50:47Z' },
+    { group: 'claudeGpt', period: 'week', remaining: 100, resetAt: null },
+    { group: 'claudeGpt', period: 'fiveHours', remaining: 100, resetAt: null },
+  ]);
+  // Real sampled fractions that discriminate round from both floor and ceil.
+  const roundUpSample = structuredClone(payload);
+  roundUpSample.command.data.groups[0].buckets[0].remaining_fraction = 0.689982175827026; // floor=68, round=69
+  roundUpSample.command.data.groups[0].buckets[1].remaining_fraction = 0.808376371860504; // floor=80, round=81
+  assert.deepEqual(parseQuotaJson(JSON.stringify(roundUpSample)).map(r => r.remaining), [69, 81, 100, 100]);
+  const roundDownSample = structuredClone(payload);
+  roundDownSample.command.data.groups[0].buckets[0].remaining_fraction = 0.693798005580902; // round=69, ceil=70
+  roundDownSample.command.data.groups[0].buckets[1].remaining_fraction = 0.803737223148346; // round=80, ceil=81
+  assert.deepEqual(parseQuotaJson(JSON.stringify(roundDownSample)).map(r => r.remaining), [69, 80, 100, 100]);
+
+  assert.throws(() => parseQuotaJson('not json'), err => /agy usage --json/.test(err.message) && err.code === 'INVALID_JSON');
+  assert.throws(() => parseQuotaJson(JSON.stringify({ ...payload, status: 'ERROR' })), err => /status: ERROR/.test(err.message) && err.code !== 'INVALID_JSON');
+  const outOfRange = structuredClone(payload);
+  outOfRange.command.data.groups[0].buckets[0].remaining_fraction = 1.01;
+  assert.throws(() => parseQuotaJson(JSON.stringify(outOfRange)), /agy usage --json/);
+  const badDate = structuredClone(payload);
+  badDate.command.data.groups[0].buckets[0].reset_time = 'not-a-date';
+  assert.throws(() => parseQuotaJson(JSON.stringify(badDate)), /agy usage --json/);
+  const duplicateKey = structuredClone(payload);
+  duplicateKey.command.data.groups[1].buckets[1].id = 'gemini-5h';
+  assert.throws(() => parseQuotaJson(JSON.stringify(duplicateKey)), /Duplicate/);
+  const threeRows = structuredClone(payload);
+  threeRows.command.data.groups[1].buckets.pop();
+  assert.throws(() => parseQuotaJson(JSON.stringify(threeRows)), /Expected four/);
+  const fiveRowsDuplicate = structuredClone(payload);
+  fiveRowsDuplicate.command.data.groups[1].buckets.push({ id: '3p-5h', remaining_fraction: 1 });
+  assert.throws(() => parseQuotaJson(JSON.stringify(fiveRowsDuplicate)), /Duplicate/);
+  const fiveRowsUnknown = structuredClone(payload);
+  fiveRowsUnknown.command.data.groups[1].buckets.push({ id: 'extra-5h', remaining_fraction: 1 });
+  assert.throws(() => parseQuotaJson(JSON.stringify(fiveRowsUnknown)), /bucket/);
+});
+
+test('quota fallback patterns match unsupported flags/subcommands without swallowing auth or timeout errors', () => {
+  for (const msg of [
+    'Error: unexpected argument "--json"',
+    "error: unexpected argument '--json' found",
+    'unknown flag: --json',
+    "unrecognized option '--json'",
+    'flag provided but not defined: -json',
+  ]) {
+    assert.equal(UNSUPPORTED_JSON_FLAG.test(msg), true, `expected JSON flag fallback for: ${msg}`);
+  }
+  for (const msg of [
+    'unknown command "usage"',
+    "unknown subcommand 'usage'",
+    "unrecognized subcommand 'usage'",
+    'Error: unexpected argument "usage"',
+  ]) {
+    assert.equal(UNSUPPORTED_JSON_FLAG.test(msg), false, `should not match JSON flag for: ${msg}`);
+    assert.equal(UNSUPPORTED_USAGE_SUBCOMMAND.test(msg), true, `expected subcommand fallback for: ${msg}`);
+  }
+  for (const msg of [
+    'Authentication required',
+    'Error: not logged in (401)',
+    'Command timed out after 30000ms',
+    'ECONNREFUSED 127.0.0.1:443',
+    'Unexpected `agy usage --json` output (status: ERROR)',
+  ]) {
+    assert.equal(UNSUPPORTED_JSON_FLAG.test(msg), false, `must not fallback JSON flag for: ${msg}`);
+    assert.equal(UNSUPPORTED_USAGE_SUBCOMMAND.test(msg), false, `must not fallback subcommand for: ${msg}`);
+  }
 });
 
 const models = parseModels([

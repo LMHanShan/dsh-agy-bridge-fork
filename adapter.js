@@ -4,7 +4,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { AcpClient, prompt, runAgy, textBlock } from './acp.js';
-import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummary, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelModalities, modelRoute, parseModels, parseQuota, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
+import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummary, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelModalities, modelRoute, parseModels, parseQuota, parseQuotaJson, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
+
+export const UNSUPPORTED_JSON_FLAG = /(?:unknown|unrecognized|unexpected|invalid)\s+(?:flag|option|argument)\b[^\n]*--json\b|flag provided but not defined\b[^\n]*--?json\b/i;
+export const UNSUPPORTED_USAGE_SUBCOMMAND = /unknown (?:sub)?command|unrecognized (?:sub)?command|unexpected argument\s+['"`]?usage['"`]?(?=$|[\s.,;:])/i;
 
 const abortFinish = () => ({ kind: 'aborted', failure: { code: 'ABORTED', message: 'agy request cancelled' } });
 const errorFinish = (code, message) => ({ kind: 'error', failure: { code, message } });
@@ -239,12 +242,24 @@ export class AgyAdapter {
   }
 
   async quota(cwd) {
+    const bin = this.binary();
     const opts = cwd ? { cwd } : undefined;
     try {
-      return parseQuota(await runAgy(this.binary(), ['usage'], opts));
+      return parseQuotaJson(await runAgy(bin, ['usage', '--json'], opts));
     } catch (error) {
-      if (!/unknown (?:sub)?command|unrecognized/i.test(error?.message || '')) throw error;
-      return parseQuota(await runAgy(this.binary(), ['-p', '/usage'], opts));
+      const message = error?.message || '';
+      if (UNSUPPORTED_JSON_FLAG.test(message) || error?.code === 'INVALID_JSON') {
+        try {
+          return parseQuota(await runAgy(bin, ['usage'], opts));
+        } catch (fallbackError) {
+          if (!UNSUPPORTED_USAGE_SUBCOMMAND.test(fallbackError?.message || '')) throw fallbackError;
+          return parseQuota(await runAgy(bin, ['-p', '/usage'], opts));
+        }
+      }
+      if (UNSUPPORTED_USAGE_SUBCOMMAND.test(message)) {
+        return parseQuota(await runAgy(bin, ['-p', '/usage'], opts));
+      }
+      throw error;
     }
   }
   version() { return runAgy(this.binary(), ['--version']); }

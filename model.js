@@ -86,6 +86,45 @@ export function parseQuota(tsv) {
   return rows;
 }
 
+export function parseQuotaJson(raw) {
+  let payload;
+  try { payload = JSON.parse(raw); }
+  catch { throw Object.assign(new Error('Unexpected `agy usage --json` output'), { code: 'INVALID_JSON' }); }
+  if (payload?.status !== 'SUCCESS' || payload?.command?.name !== 'usage' || !Array.isArray(payload?.command?.data?.groups)) {
+    throw new Error(`Unexpected \`agy usage --json\` output (status: ${payload?.status ?? 'unknown'})`);
+  }
+  const bucketMap = {
+    'gemini-5h': ['gemini', 'fiveHours'],
+    'gemini-weekly': ['gemini', 'week'],
+    '3p-5h': ['claudeGpt', 'fiveHours'],
+    '3p-weekly': ['claudeGpt', 'week'],
+  };
+  const seen = new Set();
+  const rows = [];
+  for (const groupEntry of payload.command.data.groups) {
+    if (!Array.isArray(groupEntry?.buckets)) throw new Error('Unexpected `agy usage --json` output');
+    for (const bucket of groupEntry.buckets) {
+      if (!bucket || !Object.hasOwn(bucketMap, bucket.id)) {
+        throw new Error(`Unexpected \`agy usage --json\` bucket: ${bucket?.id}`);
+      }
+      const [group, period] = bucketMap[bucket.id];
+      const fraction = bucket.remaining_fraction;
+      const resetValue = bucket.reset_time || null;
+      if (typeof fraction !== 'number' || !Number.isFinite(fraction) || fraction < 0 || fraction > 1
+        || (resetValue !== null && (typeof resetValue !== 'string' || !Number.isFinite(Date.parse(resetValue))))) {
+        throw new Error('Unexpected `agy usage --json` output');
+      }
+      const key = `${group}/${period}`;
+      if (seen.has(key)) throw new Error(`Duplicate agy quota row: ${key}`);
+      seen.add(key);
+      // 依据：实机 6 次同 payload 采样 24/24 与内嵌 response TSV 吻合（floor/ceil 均为 16/24）。
+      rows.push({ group, period, remaining: Math.round(fraction * 100), resetAt: resetValue });
+    }
+  }
+  if (rows.length !== 4) throw new Error('Expected four agy quota rows');
+  return rows;
+}
+
 export function failureOf(error) {
   const message = error?.message || String(error);
   const detail = `${message} ${JSON.stringify(error?.data ?? '')}`;

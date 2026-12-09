@@ -4,7 +4,8 @@ import { mkdtemp, realpath, rmdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AcpClient, prompt, runAgy, textBlock } from '../acp.js';
-import { parseQuota } from '../model.js';
+import { UNSUPPORTED_JSON_FLAG, UNSUPPORTED_USAGE_SUBCOMMAND } from '../adapter.js';
+import { parseQuota, parseQuotaJson } from '../model.js';
 
 const file = process.argv[2] || join(homedir(), '.local/bin/agy');
 const cwd = await realpath(await mkdtemp(join(tmpdir(), 'dsh-agy-bridge-smoke-')));
@@ -71,9 +72,26 @@ try {
   const listed = await second.request('session/list', {});
   assert.ok(listed.sessions.some(s => s.sessionId === sessionId));
   await second.request('session/close', { sessionId });
-  const usage = parseQuota(await runAgy(file, ['-p', '/usage'], { cwd }));
+  let usage;
+  try {
+    usage = parseQuotaJson(await runAgy(file, ['usage', '--json'], { cwd }));
+  } catch (error) {
+    const message = error?.message || '';
+    if (UNSUPPORTED_JSON_FLAG.test(message) || error?.code === 'INVALID_JSON') {
+      try {
+        usage = parseQuota(await runAgy(file, ['usage'], { cwd }));
+      } catch (fallbackError) {
+        if (!UNSUPPORTED_USAGE_SUBCOMMAND.test(fallbackError?.message || '')) throw fallbackError;
+        usage = parseQuota(await runAgy(file, ['-p', '/usage'], { cwd }));
+      }
+    } else if (UNSUPPORTED_USAGE_SUBCOMMAND.test(message)) {
+      usage = parseQuota(await runAgy(file, ['-p', '/usage'], { cwd }));
+    } else {
+      throw error;
+    }
+  }
   assert.equal(usage.length, 4);
-  console.log('Quota: four valid TSV entries');
+  console.log('Quota: four valid quota entries');
 } finally {
   await Promise.all([acp.dispose(), second?.dispose()]);
   await rmdir(cwd);
