@@ -1,6 +1,6 @@
 {
   "name": "dsh-agy-bridge-fork",
-  "version": "0.2.0-fork.1",
+  "version": "0.2.0-fork.2",
   "private": true,
   "type": "module",
   "description": "A DeepSeek Harness interface for the local Google Antigravity CLI over ACP.",
