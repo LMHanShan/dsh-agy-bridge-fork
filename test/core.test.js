@@ -191,9 +191,24 @@ test('old slug keeps its exact stored ID and default; hidden routes still resolv
 
 test('settings migrate the old format and reject hiding the last model', () => {
   const executable = '/path/to/agy';
-  assert.deepEqual(normalizeSettings({ executable }), { executable, showToolActivity: true, hiddenModels: [] });
-  assert.deepEqual(normalizeSettings({ showToolActivity: false, hiddenModels: ['other', 'other'] }), { executable: '', showToolActivity: false, hiddenModels: ['other'] });
+  const defaultPermissions = {
+    subagentBubble: false,
+    subagentAllowWorkspaceRead: true,
+    subagentAllowWorkspaceWrite: true,
+    subagentAllowAttachmentsRead: true,
+    subagentHardDeny: true,
+    timeoutSec: 120,
+  };
+  assert.deepEqual(normalizeSettings({ executable }), { executable, showToolActivity: true, hiddenModels: [], permissions: defaultPermissions });
+  assert.deepEqual(normalizeSettings({ showToolActivity: false, hiddenModels: ['other', 'other'], permissions: { subagentBubble: true, timeoutSec: 60 } }), {
+    executable: '', showToolActivity: false, hiddenModels: ['other'],
+    permissions: { ...defaultPermissions, subagentBubble: true, timeoutSec: 60 },
+  });
   assert.throws(() => normalizeSettings({ showToolActivity: 'false' }), /布尔/);
+  assert.throws(() => normalizeSettings({ permissions: { subagentBubble: 'yes' } }), /布尔/);
+  assert.throws(() => normalizeSettings({ permissions: { timeoutSec: 5 } }), /15 到 600/);
+  assert.throws(() => normalizeSettings({ permissions: { timeoutSec: 601 } }), /15 到 600/);
+  assert.throws(() => normalizeSettings({ permissions: 'bad' }), /对象/);
   assert.doesNotThrow(() => validateHiddenModels(models, ['other']));
   assert.throws(() => validateHiddenModels(models, models.map(model => model.id)), /至少/);
   assert.throws(() => validateHiddenModels(models, ['removed-family']), /刷新/);

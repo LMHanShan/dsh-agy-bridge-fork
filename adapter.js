@@ -28,10 +28,50 @@ export function normalizeExecutable(value = '') {
   return file;
 }
 
-export function normalizeSettings({ executable, showToolActivity = true, hiddenModels = [] } = {}) {
+export const DEFAULT_PERMISSION_SETTINGS = {
+  subagentBubble: false,
+  subagentAllowWorkspaceRead: true,
+  subagentAllowWorkspaceWrite: true,
+  subagentAllowAttachmentsRead: true,
+  subagentHardDeny: true,
+  timeoutSec: 120,
+};
+
+export function normalizePermissionSettings(input) {
+  if (input === undefined || input === null) return { ...DEFAULT_PERMISSION_SETTINGS };
+  if (typeof input !== 'object' || Array.isArray(input)) throw invalid('权限设置必须是对象。');
+  const merged = { ...DEFAULT_PERMISSION_SETTINGS, ...input };
+  for (const key of [
+    'subagentBubble',
+    'subagentAllowWorkspaceRead',
+    'subagentAllowWorkspaceWrite',
+    'subagentAllowAttachmentsRead',
+    'subagentHardDeny',
+  ]) {
+    if (typeof merged[key] !== 'boolean') throw invalid('权限开关必须为布尔值。');
+  }
+  if (!Number.isInteger(merged.timeoutSec) || merged.timeoutSec < 15 || merged.timeoutSec > 600) {
+    throw invalid('权限审批超时必须是 15 到 600 之间的整数（秒）。');
+  }
+  return {
+    subagentBubble: merged.subagentBubble,
+    subagentAllowWorkspaceRead: merged.subagentAllowWorkspaceRead,
+    subagentAllowWorkspaceWrite: merged.subagentAllowWorkspaceWrite,
+    subagentAllowAttachmentsRead: merged.subagentAllowAttachmentsRead,
+    subagentHardDeny: merged.subagentHardDeny,
+    timeoutSec: merged.timeoutSec,
+  };
+}
+
+export function normalizeSettings({ executable, showToolActivity = true, hiddenModels = [], permissions } = {}) {
   if (typeof showToolActivity !== 'boolean') throw invalid('工具活动开关必须为布尔值。');
   if (!Array.isArray(hiddenModels) || hiddenModels.some(id => typeof id !== 'string' || !id)) throw invalid('隐藏模型清单无效。');
-  return { executable: normalizeExecutable(executable), showToolActivity, hiddenModels: [...new Set(hiddenModels)] };
+  return {
+    executable: normalizeExecutable(executable),
+    showToolActivity,
+    hiddenModels: [...new Set(hiddenModels)],
+    permissions: normalizePermissionSettings(permissions),
+  };
 }
 
 export async function readJson(file, empty) {

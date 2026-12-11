@@ -20,6 +20,14 @@ window.__ModuleLoader__.load({
         executable: 'agy 可执行文件路径', executableHint: '留空先探测 ~/.local/bin/agy，再尝试系统 PATH。当前使用：{file}',
         interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaHour: '5小时', quotaWeek: '每周', quotaRemaining: '剩余 {percent}%',
         linkBroken: 'agy 会话链接已损坏：{why}。为避免多耗额度，不会自动新建 agy 会话。', rebuild: '重建对话', rebuilding: '正在确认…', rebuildApproved: '已允许重建：请重试上一条消息或重新发送，将新建 agy 会话并回放可见历史。',
+        permissions: '子代理与权限设置', permissionsHint: '控制 agy 子代理的三级权限网关与审批超时，保存后立即生效，无需重启。',
+        permBubble: '允许子代理出沙箱请求冒泡到父会话审批', permBubbleHint: '开启后，子代理访问工作区外路径或执行非只读命令时，会在主会话弹出一次性审批卡（不含永久允许）；关闭则直接拒绝。',
+        permWsRead: '子代理工作区内只读操作自动放行', permWsReadHint: '自动允许子代理读取工作区内文件及执行安全只读命令（如 ls、rg、git status）。',
+        permWsWrite: '子代理工作区内文件编辑自动放行', permWsWriteHint: '自动允许子代理创建和修改工作区内文件（不含删除类操作）；关闭后写操作将走冒泡审批或拒绝。',
+        permAttachRead: '允许子代理只读访问 DSH 聊天附件目录', permAttachReadHint: '自动允许子代理读取 ~/.dsh/attachments 下的聊天截图与附件，无需每次弹卡审批。',
+        permHardDeny: '子代理危险操作硬拦截（不冒泡）', permHardDenyHint: '直接拦截敏感凭证（.ssh、.env、.pem/.key 等）、git force push / reset --hard、提权及跨工作区删除，即使开启冒泡也不弹卡。',
+        permTimeout: '权限审批等待超时（秒）', permTimeoutHint: '等待确认权限卡片的最长时间（15–600 秒），超时后自动拒绝。',
+        savePermissions: '保存权限设置', savedPermissions: '权限设置已保存并生效。', resetPermissions: '恢复默认',
       },
       en: {
         nav: 'Antigravity CLI', title: 'Antigravity CLI Bridge', intro: 'Select Google Antigravity CLI in the DSH model picker to use agy in the current workspace.',
@@ -36,6 +44,14 @@ window.__ModuleLoader__.load({
         executable: 'agy executable path', executableHint: 'Leave blank to try ~/.local/bin/agy first, then PATH. In use: {file}',
         interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaHour: '5h', quotaWeek: 'Weekly', quotaRemaining: '{percent}% left',
         linkBroken: 'The agy session link is broken: {why}. To avoid extra quota use, no new agy session is created automatically.', rebuild: 'Rebuild conversation', rebuilding: 'Confirming…', rebuildApproved: 'Rebuild allowed: retry the last message or send again; a new agy session will be created with the visible history replayed.',
+        permissions: 'Subagent & permission settings', permissionsHint: 'Configure the agy subagent permission gateway and approval timeout. Takes effect immediately after saving.',
+        permBubble: 'Bubble out-of-workspace subagent requests to parent session', permBubbleHint: 'When enabled, out-of-workspace reads/writes or non-read-only commands show a one-shot approval card in the parent session (never allow-always); when disabled, they are denied.',
+        permWsRead: 'Auto-allow workspace-local read-only operations', permWsReadHint: 'Automatically allow subagents to read files inside the workspace and run safe read-only commands (such as ls, rg, git status).',
+        permWsWrite: 'Auto-allow workspace-local file edits', permWsWriteHint: 'Automatically allow subagents to create and edit files inside the workspace (excluding delete operations).',
+        permAttachRead: 'Auto-allow read-only access to DSH chat attachments', permAttachReadHint: 'Automatically allow subagents to read uploaded screenshots and files under ~/.dsh/attachments without prompting.',
+        permHardDeny: 'Hard-deny dangerous subagent actions (never bubble)', permHardDenyHint: 'Block sensitive credentials (.ssh, .env, .pem/.key, etc.), git force push / reset --hard, privilege escalation, and cross-workspace deletes outright.',
+        permTimeout: 'Approval card timeout (seconds)', permTimeoutHint: 'Maximum wait time (15–600 s) before failing closed.',
+        savePermissions: 'Save permissions', savedPermissions: 'Permission settings saved.', resetPermissions: 'Reset defaults',
       },
     };
     const css = `
@@ -46,8 +62,9 @@ window.__ModuleLoader__.load({
       .dagy .dagy-card { padding:14px; border-radius:12px; border:1px solid var(--dsw-alias-settings-card-stroke); background:var(--dsw-alias-settings-card-fill); display:grid; gap:9px; min-width:0; }
       .dagy .dagy-row { display:flex; gap:10px; justify-content:space-between; align-items:center; flex-wrap:wrap; }
       .dagy .dagy-fields { display:flex; gap:12px 24px; flex-wrap:wrap; }.dagy dd {margin:2px 0 0; overflow-wrap:anywhere; }
-      .dagy button,.dagy input[type=text],.dagy select { border:1px solid var(--dsw-alias-border-l3); border-radius:6px; padding:6px 10px; background:var(--dsw-alias-bg-layer-1); color:inherit; font:inherit; max-width:100%; }
+      .dagy button,.dagy input[type=text],.dagy input[type=number],.dagy select { border:1px solid var(--dsw-alias-border-l3); border-radius:6px; padding:6px 10px; background:var(--dsw-alias-bg-layer-1); color:inherit; font:inherit; max-width:100%; }
       .dagy input[type=text] { box-sizing:border-box; flex:1 1 210px; min-width:0; }
+      .dagy input[type=number] { box-sizing:border-box; width:96px; }
       .dagy input[type=checkbox] { accent-color:var(--dsw-alias-state-business-primary); flex:none; }
       .dagy button:enabled,.dagy input[type=checkbox]:enabled { cursor:pointer; }.dagy button:enabled:hover { background:var(--dsw-alias-interactive-bg-hover); }
       .dagy button:disabled { color:var(--dsw-alias-label-tertiary); }.dagy :focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:2px; }
@@ -81,11 +98,13 @@ window.__ModuleLoader__.load({
       const [data, setData] = React.useState(() => panelCache);
       const [feeds, setFeeds] = React.useState(() => starting(false));
       const [draft, setDraft] = React.useState({});
+      const [permDraft, setPermDraft] = React.useState({});
       const [modelDraft, setModelDraft] = React.useState(null);
       const [refreshNo, refresh] = React.useReducer(value => value + 1, 0);
       const [pending, setPending] = React.useState('');
       const [status, setStatus] = React.useState();
       const pathId = React.useId();
+      const timeoutId = React.useId();
       const activeRead = React.useRef();
       const manualQuota = React.useRef(false);
       React.useEffect(() => { if (data) panelCache = data; }, [data]);
@@ -124,6 +143,16 @@ window.__ModuleLoader__.load({
       const executable = draft.executable ?? settings?.executable ?? '';
       const showToolActivity = draft.showToolActivity ?? settings?.showToolActivity ?? true;
       const settingsDirty = settings && (executable !== settings.executable || showToolActivity !== settings.showToolActivity);
+      const defaultPerms = {
+        subagentBubble: false, subagentAllowWorkspaceRead: true, subagentAllowWorkspaceWrite: true,
+        subagentAllowAttachmentsRead: true, subagentHardDeny: true, timeoutSec: 120,
+      };
+      const savedPerms = { ...defaultPerms, ...(settings?.permissions ?? {}) };
+      const perms = { ...savedPerms, ...permDraft };
+      const parsedTimeout = Number(perms.timeoutSec);
+      const timeoutValid = Number.isInteger(parsedTimeout) && parsedTimeout >= 15 && parsedTimeout <= 600;
+      const permsDirty = settings && Object.keys(defaultPerms).some(key => (key === 'timeoutSec' ? parsedTimeout : perms[key]) !== savedPerms[key]);
+      const permsDefault = Object.keys(defaultPerms).every(key => (key === 'timeoutSec' ? parsedTimeout : perms[key]) === defaultPerms[key]);
       const models = data?.models?.value ?? [];
       const hidden = new Set(modelDraft ?? models.filter(model => !model.visible).map(model => model.id));
       const shown = models.filter(model => !hidden.has(model.id)).length;
@@ -150,6 +179,27 @@ window.__ModuleLoader__.load({
             refresh();
           }
         } catch (error) { setStatus({ target: 'settings', error: error.message }); }
+        finally { setPending(''); }
+      }
+      async function savePermissions(event) {
+        event.preventDefault();
+        if (!timeoutValid) return;
+        setPending('permissions');
+        setStatus(undefined);
+        try {
+          const payload = {
+            subagentBubble: !!perms.subagentBubble,
+            subagentAllowWorkspaceRead: !!perms.subagentAllowWorkspaceRead,
+            subagentAllowWorkspaceWrite: !!perms.subagentAllowWorkspaceWrite,
+            subagentAllowAttachmentsRead: !!perms.subagentAllowAttachmentsRead,
+            subagentHardDeny: !!perms.subagentHardDeny,
+            timeoutSec: parsedTimeout,
+          };
+          const { settings: value } = await request('settings', { body: { permissions: payload } });
+          setPermDraft({});
+          setData(current => ({ ...current, settings: value }));
+          setStatus({ target: 'permissions', label: 'savedPermissions' });
+        } catch (error) { setStatus({ target: 'permissions', error: error.message }); }
         finally { setPending(''); }
       }
       async function saveVisibility(event) {
@@ -205,6 +255,32 @@ window.__ModuleLoader__.load({
             h('p', null, t('toolActivityHint')),
             h('div', { className: 'dagy-row' }, h('button', { type: 'submit', disabled: !settingsDirty || busy }, t(pending === 'settings' ? 'saving' : 'saveSettings'))),
             status?.target === 'settings' && notice(status))),
+        h('section', { className: 'dagy-card' }, h('h3', null, t('permissions')), h('p', null, t('permissionsHint')),
+          h('form', { className: 'dagy-setting', onSubmit: savePermissions },
+            ...[
+              ['subagentBubble', 'permBubble', 'permBubbleHint'],
+              ['subagentAllowWorkspaceRead', 'permWsRead', 'permWsReadHint'],
+              ['subagentAllowWorkspaceWrite', 'permWsWrite', 'permWsWriteHint'],
+              ['subagentAllowAttachmentsRead', 'permAttachRead', 'permAttachReadHint'],
+              ['subagentHardDeny', 'permHardDeny', 'permHardDenyHint'],
+            ].map(([key, labelKey, hintKey]) => h(React.Fragment, { key },
+              h('label', { className: 'dagy-row' }, t(labelKey), h('input', {
+                type: 'checkbox', role: 'switch', checked: !!perms[key], 'aria-checked': !!perms[key],
+                disabled: busy || !settings, onChange: event => setPermDraft(value => ({ ...value, [key]: event.target.checked })),
+              })),
+              h('p', null, t(hintKey)))),
+            h('div', { className: 'dagy-row' },
+              h('label', { htmlFor: timeoutId }, t('permTimeout')),
+              h('input', {
+                id: timeoutId, type: 'number', min: 15, max: 600, step: 1, value: perms.timeoutSec,
+                disabled: busy || !settings,
+                onChange: event => setPermDraft(value => ({ ...value, timeoutSec: event.target.value })),
+              })),
+            h('p', null, t('permTimeoutHint')),
+            h('div', { className: 'dagy-row' },
+              h('button', { type: 'submit', disabled: !permsDirty || !timeoutValid || busy }, t(pending === 'permissions' ? 'saving' : 'savePermissions')),
+              h('button', { type: 'button', disabled: permsDefault || busy || !settings, onClick: () => setPermDraft(defaultPerms) }, t('resetPermissions'))),
+            status?.target === 'permissions' && notice(status))),
         h('form', { className: 'dagy-card', onSubmit: saveVisibility }, h('h3', null, t('models')), h('p', null, t('modelHint')),
           feedNotice('models'),
           !!models.length && h(React.Fragment, null,

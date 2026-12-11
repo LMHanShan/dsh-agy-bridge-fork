@@ -306,11 +306,28 @@ function hardDenyReason({ toolCall = {}, cwd }) {
   return undefined;
 }
 
-// Tier 1: local, side-effect-free work that provably stays inside the session workspace.
-function isSafeInWorkspace({ toolCall = {}, cwd }) {
+export function dshAttachmentsDir(env = process.env) {
+  const dshHome = env?.DSH_HOME ? path.resolve(expandHome(env.DSH_HOME)) : path.join(os.homedir(), '.dsh');
+  return path.join(dshHome, 'attachments');
+}
+
+// Tier 1: local, side-effect-free work that provably stays inside the session workspace (or DSH attachments for reads).
+function isSafeInWorkspace({ toolCall = {}, cwd }, policy = {}) {
+  const allowRead = policy.subagentAllowWorkspaceRead !== false;
+  const allowWrite = policy.subagentAllowWorkspaceWrite !== false;
+  const allowAttachments = policy.subagentAllowAttachmentsRead !== false;
   const root = cwd ? path.resolve(cwd) : undefined;
-  if (toolCall.kind === 'read' || toolCall.kind === 'edit') {
-    if (!root || isDeleteCall(toolCall.name)) return false;
+  const attachments = allowAttachments ? dshAttachmentsDir() : undefined;
+  if (toolCall.kind === 'read') {
+    if (isDeleteCall(toolCall.name)) return false;
+    const paths = toolPaths(toolCall);
+    if (!paths.length) return false;
+    return paths.every(value =>
+      (allowRead && root && isWithinCwd(root, value))
+      || (attachments && isWithinCwd(attachments, value)));
+  }
+  if (toolCall.kind === 'edit') {
+    if (!allowWrite || !root || isDeleteCall(toolCall.name)) return false;
     const paths = toolPaths(toolCall);
     return paths.length > 0 && paths.every(value => isWithinCwd(root, value));
   }
@@ -318,11 +335,13 @@ function isSafeInWorkspace({ toolCall = {}, cwd }) {
   if (toolCall.kind && toolCall.kind !== 'execute') return informational;
   const commands = commandLines(toolCall);
   if (!commands.length) return informational;
+  if (!allowRead) return false;
   return commands.every(command => isSafeReadOnlyCommand(command, root));
 }
 
-// Tier 2 switch: opt-in through the environment, off by default.
-export function subagentBubbleEnabled(env = process.env) {
+// Tier 2 switch: opt-in through settings or environment, off by default.
+export function subagentBubbleEnabled(env = process.env, policy) {
+  if (typeof policy?.subagentBubble === 'boolean') return policy.subagentBubble;
   const value = String(env?.DSH_AGY_SUBAGENT_BUBBLE ?? '').trim().toLowerCase();
   return value === '1' || value === 'true';
 }
@@ -340,7 +359,21 @@ export function resolveRootParentAgent(ctx, agent, maxDepth = 8) {
   return current && current.session?.header?.origin !== 'subagent' ? current : undefined;
 }
 
-export function createPermissionBridge(ctx, timeoutMs = 120_000) {
+export function createPermissionBridge(ctx, timeoutOrOptions = 120_000) {
+  const defaultTimeoutMs = typeof timeoutOrOptions === 'number'
+    ? timeoutOrOptions
+    : (typeof timeoutOrOptions?.timeoutMs === 'number' ? timeoutOrOptions.timeoutMs : 120_000);
+  const getSettings = typeof timeoutOrOptions === 'object' && timeoutOrOptions !== null && typeof timeoutOrOptions.getSettings === 'function'
+    ? timeoutOrOptions.getSettings
+    : undefined;
+  const currentPolicy = () => {
+    const raw = getSettings?.();
+    const policy = raw?.permissions ?? raw ?? undefined;
+    const timeoutMs = Number.isInteger(policy?.timeoutSec) && policy.timeoutSec > 0
+      ? policy.timeoutSec * 1000
+      : defaultTimeoutMs;
+    return { policy, timeoutMs };
+  };
   const extended = new WeakMap();
   // The request is borrowed by approval.request. Claim only the exact same
   // process-local request; all other Agent/tool approvals keep existing answerers.
@@ -357,8 +390,8 @@ export function createPermissionBridge(ctx, timeoutMs = 120_000) {
   }, { prepend: true });
 
   // Tier 2 asks the root parent session; every failure path returns undefined so the caller denies.
-  const bubble = async (agent, request, signal) => {
-    if (!subagentBubbleEnabled()) return undefined;
+  const bubble = async (agent, request, signal, policy, timeoutMs) => {
+    if (!subagentBubbleEnabled(process.env, policy)) return undefined;
     const root = resolveRootParentAgent(ctx, agent);
     const userQuestions = ctx.get('userQuestions');
     if (!root || !userQuestions) return undefined;
@@ -384,22 +417,25 @@ export function createPermissionBridge(ctx, timeoutMs = 120_000) {
 
   return async (agent, { title, detail, options, toolName, cwd, toolCall }, signal) => {
     if (signal.aborted) return { response: { outcome: 'cancelled' } };
+    const { policy, timeoutMs } = currentPolicy();
     if (agent && agent.session.header.origin === 'subagent') {
       const request = { title, detail, options, cwd, toolCall: toolCall ?? { title, name: toolName } };
-      const denied = hardDenyReason(request);
-      if (denied) return {
-        response: approvalDecision('unavailable', options),
-        notice: `agy 请求权限：${title}。子代理硬拦截（${denied}），未冒泡审批。`,
-      };
-      if (isSafeInWorkspace(request)) {
+      if (policy?.subagentHardDeny !== false) {
+        const denied = hardDenyReason(request);
+        if (denied) return {
+          response: approvalDecision('unavailable', options),
+          notice: `agy 请求权限：${title}。子代理硬拦截（${denied}），未冒泡审批。`,
+        };
+      }
+      if (isSafeInWorkspace(request, policy)) {
         const once = byKind(options, 'allow_once');
         if (once) return { response: { outcome: 'selected', optionId: once.optionId }, notice: `子代理工作区内操作：已自动允许 ${title}`, auto: true };
       }
-      const approved = await bubble(agent, request, signal);
+      const approved = await bubble(agent, request, signal, policy, timeoutMs);
       if (approved) return approved;
       return {
         response: approvalDecision('unavailable', options),
-        notice: `agy 请求权限：${title}。子代理请求未获父会话批准（冒泡${subagentBubbleEnabled() ? '失败或已拒绝' : '未启用'}），已拒绝。`,
+        notice: `agy 请求权限：${title}。子代理请求未获父会话批准（冒泡${subagentBubbleEnabled(process.env, policy) ? '失败或已拒绝' : '未启用'}），已拒绝。`,
       };
     }
     if (agent && agent.session?.header?.origin !== 'subagent') {

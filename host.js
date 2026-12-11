@@ -4,7 +4,7 @@ import path from 'node:path';
 import { BRIDGE_NAME, dataDirectory } from './storage.js';
 import { AgyAdapter, normalizeSettings, readJson, writeJson } from './adapter.js';
 import { MODES, failureOf, validateHiddenModels, visibleModels } from './model.js';
-import { createPermissionBridge, createQuestionBridge } from './permission.js';
+import { createPermissionBridge, createQuestionBridge, subagentBubbleEnabled } from './permission.js';
 import { buildSession, historyToTurns, loadHistory, sessionListLine } from './history.js';
 
 export const inject = ['llm', 'agents', 'workingDirectory', 'tools', 'commands', 'connection'];
@@ -18,12 +18,21 @@ export async function apply(ctx, config = {}) {
   const directory = await dataDirectory();
   const settingsFile = path.join(directory, 'settings.json');
   const settings = await readJson(settingsFile, config);
+  if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
+    const rawPerms = settings.permissions;
+    if (!rawPerms || typeof rawPerms !== 'object' || Array.isArray(rawPerms) || !Object.hasOwn(rawPerms, 'subagentBubble')) {
+      settings.permissions = {
+        ...(rawPerms && typeof rawPerms === 'object' && !Array.isArray(rawPerms) ? rawPerms : {}),
+        subagentBubble: subagentBubbleEnabled(),
+      };
+    }
+  }
   const adapter = new AgyAdapter({
     directory, settings,
     records: await readJson(path.join(directory, 'sessions.json'), {}),
     getAgent: id => ctx.agents.get(id),
     cwdOf: agent => ctx.workingDirectory.get(agent.session),
-    ask: createPermissionBridge(ctx),
+    ask: createPermissionBridge(ctx, { getSettings: () => adapter.settings }),
     askUser: createQuestionBridge(ctx),
     attachments: () => ctx.get('attachments'),
   });
@@ -197,7 +206,11 @@ export async function apply(ctx, config = {}) {
   mount('settings', async input => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('设置必须是对象。');
     const change = settingsWrite.then(async () => {
-      const next = normalizeSettings({ ...adapter.settings, ...input });
+      const mergedInput = { ...adapter.settings, ...input };
+      if (input.permissions && typeof input.permissions === 'object' && !Array.isArray(input.permissions)) {
+        mergedInput.permissions = { ...adapter.settings.permissions, ...input.permissions };
+      }
+      const next = normalizeSettings(mergedInput);
       const visibilityChanged = Object.hasOwn(input, 'hiddenModels');
       const pathChanged = next.executable !== adapter.settings.executable;
       if (visibilityChanged) {

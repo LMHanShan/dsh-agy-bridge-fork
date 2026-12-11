@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { approvalDecision, createPermissionBridge, resolveRootParentAgent } from '../permission.js';
+import { approvalDecision, createPermissionBridge, dshAttachmentsDir, resolveRootParentAgent } from '../permission.js';
 
 const allow = { optionId: 'allow', name: 'Allow', kind: 'allow_once' };
 const deny = { optionId: 'deny', name: 'Deny', kind: 'reject_once' };
@@ -14,14 +14,15 @@ const normal = { title: 'Read file', detail: 'notes.txt', options: [allow, deny]
 const signal = () => new AbortController().signal;
 const selected = optionId => ({ outcome: 'selected', optionId });
 
-function fixture({ preset = 'workspace-write', policy = 'ask', native = () => 'rejected', questions, agents, timeout } = {}) {
+function fixture({ preset = 'workspace-write', policy = 'ask', native = () => 'rejected', questions, agents, timeout, getSettings } = {}) {
   let listener;
   const requests = [];
   const approval = { request(req) { requests.push(req); return listener(req, () => native(req)); } };
   const services = { approval, userQuestions: questions && { ask: questions }, agents: agents && { get: agents }, permissionPresets: {
     current: () => preset, resolve: () => ({ approval: policy }),
   } };
-  const bridge = createPermissionBridge({ on: (_event, handler) => { listener = handler; }, get: key => services[key] }, timeout);
+  const opts = getSettings ? { timeoutMs: timeout, getSettings } : timeout;
+  const bridge = createPermissionBridge({ on: (_event, handler) => { listener = handler; }, get: key => services[key] }, opts);
   return { bridge, requests, listener };
 }
 
@@ -289,4 +290,75 @@ test('a subagent chain deeper than eight levels fails closed without a card (Tie
     assert.equal(asked.length, 0);
     assert.equal(requests.length, 0);
   } finally { delete process.env.DSH_AGY_SUBAGENT_BUBBLE; }
+});
+
+test('dynamic permission settings control bubble, workspace read/write, attachments read, and hard-deny live', async () => {
+  delete process.env.DSH_AGY_SUBAGENT_BUBBLE;
+  const live = {
+    permissions: {
+      subagentBubble: false,
+      subagentAllowWorkspaceRead: true,
+      subagentAllowWorkspaceWrite: true,
+      subagentAllowAttachmentsRead: true,
+      subagentHardDeny: true,
+      timeoutSec: 120,
+    },
+  };
+  const asked = [];
+  const { bridge } = fixture({
+    agents: id => id === 'parent-1' ? rootParent : undefined,
+    questions: request => {
+      asked.push(request);
+      return { answers: [{ id: request.questions[0].id, selected: [allow.name] }] };
+    },
+    getSettings: () => live,
+  });
+
+  // 1. DSH attachments read is allowed by default, and denied when toggled off.
+  const attachFile = path.join(dshAttachmentsDir(), 'v1', 'objects', '9b', 'shot.png');
+  const readAttach = {
+    title: 'Read screenshot', detail: attachFile, options: [allow, deny], cwd: workspace,
+    toolCall: { kind: 'read', name: 'read_file', locations: [{ path: attachFile }] },
+  };
+  assert.deepEqual((await bridge(childAgent(), readAttach, signal())).response, selected('allow'));
+  assert.equal(asked.length, 0);
+
+  live.permissions.subagentAllowAttachmentsRead = false;
+  assert.deepEqual((await bridge(childAgent(), readAttach, signal())).response, selected('deny'));
+  assert.equal(asked.length, 0);
+
+  // 2. Enabling subagentBubble live bubbles the same request to the parent card.
+  live.permissions.subagentBubble = true;
+  assert.deepEqual((await bridge(childAgent(), readAttach, signal())).response, selected('allow'));
+  assert.equal(asked.length, 1);
+
+  // 3. Disabling workspace write forces edits to bubble instead of auto-allowing.
+  live.permissions.subagentAllowWorkspaceWrite = false;
+  const editLocal = {
+    title: 'Edit notes', detail: 'notes.txt', options: [allow, deny], cwd: workspace,
+    toolCall: { kind: 'edit', name: 'write_file', locations: [{ path: path.join(workspace, 'notes.txt') }] },
+  };
+  assert.deepEqual((await bridge(childAgent(), editLocal, signal())).response, selected('allow'));
+  assert.equal(asked.length, 2);
+
+  // 4. Disabling workspace read forces local reads and read-only commands to bubble.
+  live.permissions.subagentAllowWorkspaceRead = false;
+  const readLocal = {
+    title: 'Read notes', detail: 'notes.txt', options: [allow, deny], cwd: workspace,
+    toolCall: { kind: 'read', name: 'read_file', locations: [{ path: path.join(workspace, 'notes.txt') }] },
+  };
+  assert.deepEqual((await bridge(childAgent(), readLocal, signal())).response, selected('allow'));
+  assert.equal(asked.length, 3);
+
+  // 5. Hard deny blocks .env when enabled, and bubbles when disabled.
+  const readEnv = {
+    title: 'Read env', detail: '.env', options: [allow, deny], cwd: workspace,
+    toolCall: { kind: 'read', name: 'read_file', locations: [{ path: path.join(workspace, '.env') }] },
+  };
+  assert.deepEqual((await bridge(childAgent(), readEnv, signal())).response, selected('deny'));
+  assert.equal(asked.length, 3);
+
+  live.permissions.subagentHardDeny = false;
+  assert.deepEqual((await bridge(childAgent(), readEnv, signal())).response, selected('allow'));
+  assert.equal(asked.length, 4);
 });
