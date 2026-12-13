@@ -4,6 +4,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { approvalDecision, createPermissionBridge, dshAttachmentsDir, resolveRootParentAgent } from '../permission.js';
 
+// Keep the suite hermetic: the host shell may export DSH_AGY_SUBAGENT_BUBBLE=1.
+delete process.env.DSH_AGY_SUBAGENT_BUBBLE;
+
 const allow = { optionId: 'allow', name: 'Allow', kind: 'allow_once' };
 const deny = { optionId: 'deny', name: 'Deny', kind: 'reject_once' };
 const always = { optionId: 'always', name: 'Always allow this', kind: 'allow_always' };
