@@ -81,7 +81,7 @@ window.__ModuleLoader__.load({
     let rpc;
     async function request(route, { signal, body } = {}) {
       if (!rpc) throw new Error('DSH 连接尚未就绪。');
-      const result = await rpc.call('/api', `${NS}.${route}`, body ?? {}, signal);
+      const result = await rpc.call(`/${NS}`, route, body ?? {}, signal);
       if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code });
       return result.value;
     }

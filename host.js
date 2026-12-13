@@ -8,7 +8,6 @@ import { createPermissionBridge, createQuestionBridge, subagentBubbleEnabled } f
 import { buildSession, historyToTurns, loadHistory, sessionListLine } from './history.js';
 
 export const inject = ['llm', 'agents', 'workingDirectory', 'tools', 'commands', 'connection'];
-const HEADERS = { 'cache-control': 'no-store' };
 const wrongProvider = '请先将当前对话模型切换为 Google Antigravity CLI。';
 const success = text => ({ kind: 'success', text });
 const errorResult = text => ({ kind: 'error', text });
@@ -155,25 +154,29 @@ export async function apply(ctx, config = {}) {
   }), `${BRIDGE_NAME}: /agy-import`);
 
   let settingsWrite = Promise.resolve();
-  // The browser reaches these as exact POST routes on the shared /api channel
-  // (`rpc.call('/api', 'dsh-agy-bridge.<name>', payload)`), the same wire shape
-  // dsh-plugin-subscriptions uses, so they also work from the desktop shell.
-  const answer = (rpcId, result) => Response.json({ type: 'server-response', rpcId, result }, { headers: HEADERS });
+  // Expose settings and session-control endpoints on a dedicated authenticated
+  // RPC channel (`/${BRIDGE_NAME}`), matching DSH 0.3's `connection.rpc.handle`
+  // contract (same pattern as `@deepseek-ai/dsh-timeline`).
+  const handlers = new Map();
   const mount = (suffix, handle) => {
-    const method = `${BRIDGE_NAME}.${suffix}`;
-    ctx.effect(() => ctx.connection.fetch.register({
-      path: `/api/${method}`, methods: ['POST'], requestBody: 'buffered',
-      fetch: async request => {
-        const admission = ctx.connection.admit(request);
-        if (admission.rejection || admission.peer.principal.kind !== 'owner') return new Response('forbidden', { status: admission.rejection ?? 403 });
-        let envelope;
-        try { envelope = await request.json(); } catch { return new Response('body is not JSON', { status: 400 }); }
-        if (envelope?.type !== 'client-request' || typeof envelope.rpcId !== 'string' || envelope.method !== method) return new Response('bad request', { status: 400 });
-        try { return answer(envelope.rpcId, { ok: true, value: await handle(envelope.payload ?? {}, request.signal) }); }
-        catch (error) { return answer(envelope.rpcId, { ok: false, error: failureOf(error) }); }
-      },
-    }), `${BRIDGE_NAME}: ${suffix} route`);
+    handlers.set(suffix, handle);
   };
+  ctx.inject(['connection', 'webServer'], scope => {
+    scope.connection.rpc.handle(`/${BRIDGE_NAME}`, async (method, payload, signal, peer) => {
+      if (peer?.principal?.kind !== 'owner') {
+        return { ok: false, error: { code: 'FORBIDDEN', message: 'forbidden', details: {} } };
+      }
+      const handle = handlers.get(method);
+      if (!handle) {
+        return { ok: false, error: { code: 'NOT_FOUND', message: `unknown method: ${method}`, details: {} } };
+      }
+      try {
+        return { ok: true, value: await handle(payload ?? {}, signal) };
+      } catch (error) {
+        return { ok: false, error: { ...failureOf(error), details: {} } };
+      }
+    });
+  });
   let cachedVersion, cachedQuota;
   function panelModels() {
     const families = adapter.modelCache;
