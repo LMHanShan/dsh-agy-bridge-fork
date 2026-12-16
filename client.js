@@ -338,10 +338,26 @@ window.__ModuleLoader__.load({
       return !sessionId || delegated || provider && provider !== 'agy' ? null : h(ModeSelect, { key: sessionId, t, sessionId, projection: provider, running });
     }
 
-    let quotaCache, quotaInflight;
-    function loadQuota() {
+    const QUOTA_MOUNT_TTL_MS = 180_000;
+    const QUOTA_TURN_THROTTLE_MS = 60_000;
+    const QUOTA_FAIL_COOLDOWN_MS = 60_000;
+    const QUOTA_TURN_DELAY_MS = 2_000;
+    let quotaCache, quotaInflight, quotaFailedAt = 0;
+    function loadQuota({ force = false, maxAge = QUOTA_MOUNT_TTL_MS } = {}) {
+      const now = Date.now();
+      if (!force) {
+        if (quotaCache && now - quotaCache.at < maxAge) return Promise.resolve(quotaCache);
+        if (quotaFailedAt && now - quotaFailedAt < QUOTA_FAIL_COOLDOWN_MS) return Promise.resolve(undefined);
+      }
       quotaInflight ??= request('quota').then(
-        result => (quotaCache = { rows: result.value, at: Date.now() }),
+        result => {
+          quotaFailedAt = 0;
+          return (quotaCache = { rows: result.value, at: Date.now() });
+        },
+        error => {
+          quotaFailedAt = Date.now();
+          throw error;
+        },
       ).finally(() => { quotaInflight = undefined; });
       return quotaInflight;
     }
@@ -370,26 +386,45 @@ window.__ModuleLoader__.load({
     `;
     const quotaColor = remaining => remaining < 10 ? 'var(--dsw-alias-state-error-primary)' : remaining < 30 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)';
 
-    function QuotaCard({ t, model }) {
+    function QuotaCard({ t, sessionId, model, running }) {
       const [data, setData] = React.useState(() => quotaCache);
       const [error, setError] = React.useState();
       const [loading, setLoading] = React.useState(false);
       const alive = React.useRef(true);
+      const prevRun = React.useRef({ sessionId, running });
       React.useEffect(() => {
         alive.current = true;
         return () => { alive.current = false; };
       }, []);
-      const load = React.useCallback(() => {
+      const load = React.useCallback(({ force = false, maxAge = QUOTA_MOUNT_TTL_MS } = {}) => {
+        const now = Date.now();
+        if (!force) {
+          if (quotaCache && now - quotaCache.at < maxAge) {
+            setData(quotaCache);
+            return;
+          }
+          if (quotaFailedAt && now - quotaFailedAt < QUOTA_FAIL_COOLDOWN_MS) return;
+        }
         setLoading(true);
         setError(undefined);
-        loadQuota().then(
+        loadQuota({ force, maxAge }).then(
           value => { if (alive.current) { if (value) setData(value); setError(undefined); } },
           cause => { if (alive.current) setError(cause.message); },
         ).finally(() => { if (alive.current) setLoading(false); });
       }, []);
+      React.useEffect(() => {
+        load({ force: false, maxAge: QUOTA_MOUNT_TTL_MS });
+      }, [load]);
+      React.useEffect(() => {
+        const prev = prevRun.current;
+        prevRun.current = { sessionId, running };
+        if (prev.sessionId !== sessionId || !prev.running || running) return undefined;
+        const timer = setTimeout(() => load({ force: false, maxAge: QUOTA_TURN_THROTTLE_MS }), QUOTA_TURN_DELAY_MS);
+        return () => clearTimeout(timer);
+      }, [sessionId, running, load]);
       const current = /gemini/i.test(model ?? '') ? 'gemini' : /claude|gpt|opus|sonnet/i.test(model ?? '') ? 'claudeGpt' : undefined;
       const rows = data?.rows ?? [];
-      const refreshBtn = h('button', { type: 'button', className: 'dagy-qp-btn', title: t('quotaRefresh'), 'aria-label': t('quotaRefresh'), disabled: loading, ...(loading ? { 'data-busy': '' } : {}), onClick: load },
+      const refreshBtn = h('button', { type: 'button', className: 'dagy-qp-btn', title: t('quotaRefresh'), 'aria-label': t('quotaRefresh'), disabled: loading, ...(loading ? { 'data-busy': '' } : {}), onClick: () => load({ force: true }) },
         h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
           h('path', { d: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7' })));
       const updatedLabel = data?.at ? new Date(data.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -426,8 +461,9 @@ window.__ModuleLoader__.load({
       const provider = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.provider);
       const model = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.model);
       const preset = useProjection('agentPreset', state => state);
+      const running = useSession(state => state.running);
       const delegated = useSession(state => state.subagent != null);
-      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaCard, { t, model });
+      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaCard, { t, sessionId, model, running });
     }
 
     function LinkBanner({ t, sessionId, useSession, useProjection }) {
