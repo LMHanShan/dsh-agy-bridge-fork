@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
       .dagy p,.dagy small,.dagy dt { color:var(--dsw-alias-label-tertiary); line-height:1.5; }
       .dagy .dagy-card { padding:14px; border-radius:12px; border:1px solid var(--dsw-alias-settings-card-stroke); background:var(--dsw-alias-settings-card-fill); display:grid; gap:9px; min-width:0; }
       .dagy .dagy-row { display:flex; gap:10px; justify-content:space-between; align-items:center; flex-wrap:wrap; }
-      .dagy .dagy-fields { display:flex; gap:12px 24px; flex-wrap:wrap; }.dagy dd {margin:2px 0 0; overflow-wrap:anywhere; }
+      .dagy .dagy-fields { display:flex; gap:12px 24px; flex-wrap:wrap; }.dagy dd {margin:2px 0 0; overflow-wrap:anywhere; }.dagy dd small { display:block; margin-top:2px; }
       .dagy button,.dagy input[type=text],.dagy input[type=number],.dagy select { border:1px solid var(--dsw-alias-border-l3); border-radius:6px; padding:6px 10px; background:var(--dsw-alias-bg-layer-1); color:inherit; font:inherit; max-width:100%; }
       .dagy input[type=text] { box-sizing:border-box; flex:1 1 210px; min-width:0; }
       .dagy input[type=number] { box-sizing:border-box; width:96px; }
@@ -126,6 +126,7 @@ window.__ModuleLoader__.load({
             const snapshot = await request('status', { signal });
             const plan = tierNameOf(snapshot?.tier);
             if (plan) setQuotaPlan(plan);
+            if (snapshot?.quota) syncQuotaCache(snapshot.quota);
             if (!signal.aborted) setData(snapshot);
           } catch (error) {
             if (!signal.aborted) setStatus({ error: error.message });
@@ -135,6 +136,7 @@ window.__ModuleLoader__.load({
             void request(key, { signal }).then(value => {
               const plan = tierNameOf(value?.tier);
               if (plan) setQuotaPlan(plan);
+              if (key === 'quota') syncQuotaCache(value);
               if (signal.aborted) return;
               setData(data => ({ ...data, [key]: value, ...(plan ? { tier: { ...(typeof data?.tier === 'object' ? data.tier : {}), value: plan, updatedAt: value.updatedAt ?? Date.now() } } : {}) }));
               setFeeds(feeds => ({ ...feeds, [key]: {} }));
@@ -180,6 +182,8 @@ window.__ModuleLoader__.load({
           const pathChanged = value.executable !== settings.executable;
           if (pathChanged) {
             activeRead.current?.abort();
+            quotaCache = undefined;
+            quotaDirty = false;
             setQuotaPlan(null, { allowClear: true });
           }
           setData(current => ({ ...current, settings: value, ...(pathChanged ? { version: null, quota: null, models: null, tier: null } : {}) }));
@@ -260,10 +264,10 @@ window.__ModuleLoader__.load({
           h('dl', { className: 'dagy-fields' },
             field('version', h(React.Fragment, null, data?.version?.value ?? '—', feedNotice('version'))),
             field('planLabel', h(React.Fragment, null,
-              tierNameOf(data?.tier) ?? (tierFeed.loading ? '—' : t('planUnknown')),
+              h('span', { title: data?.tier?.updatedAt ? t('updatedAt', { at: new Date(data.tier.updatedAt).toLocaleString() }) : undefined },
+                tierNameOf(data?.tier) ?? (tierFeed.loading ? '—' : t('planUnknown'))),
               tierFeed.loading && h('p', { role: 'status' }, t('loading')),
-              tierFeed.error && error(tierFeed.error.message),
-              data?.tier?.updatedAt && !tierFeed.loading ? h('small', null, t('updatedAt', { at: new Date(data.tier.updatedAt).toLocaleString() })) : null)),
+              tierFeed.error && error(tierFeed.error.message))),
             field('login', feeds.quota.loading && !rows.length ? '—' : t(login)),
             field('process', data?.process ? t(data.process) : '—')),
           login === 'signInRequired' && h('p', null, t('loginHelp')),
@@ -367,11 +371,11 @@ window.__ModuleLoader__.load({
       return !sessionId || delegated || provider && provider !== 'agy' ? null : h(ModeSelect, { key: sessionId, t, sessionId, projection: provider, running });
     }
 
-    const QUOTA_MOUNT_TTL_MS = 180_000;
+    const QUOTA_MOUNT_TTL_MS = 600_000;
     const QUOTA_TURN_THROTTLE_MS = 60_000;
     const QUOTA_FAIL_COOLDOWN_MS = 60_000;
     const QUOTA_TURN_DELAY_MS = 2_000;
-    let quotaCache, quotaInflight, quotaFailedAt = 0;
+    let quotaCache, quotaInflight, quotaFailedAt = 0, quotaDirty = false;
     let quotaPlanName = null;
     let onQuotaPlanChange = null;
     function tierNameOf(value) {
@@ -387,17 +391,40 @@ window.__ModuleLoader__.load({
       quotaPlanName = next;
       try { onQuotaPlanChange?.(next); } catch {}
     }
+    function syncQuotaCache(item) {
+      const rows = item?.value ?? item?.rows;
+      const at = item?.updatedAt ?? item?.at;
+      if (!Array.isArray(rows) || !rows.length || !Number.isFinite(at)) return quotaCache;
+      const tier = tierNameOf(item?.tier) ?? quotaPlanName;
+      if (tier) setQuotaPlan(tier);
+      if (!quotaCache || at >= quotaCache.at) {
+        quotaCache = { rows, tier, at };
+        quotaDirty = false;
+      }
+      return quotaCache;
+    }
+    function isQuotaStale(cache, maxAge, now = Date.now()) {
+      if (!cache?.rows?.length || !Number.isFinite(cache.at)) return true;
+      if (quotaDirty && now - cache.at >= QUOTA_TURN_THROTTLE_MS) return true;
+      if (now - cache.at >= maxAge) return true;
+      return cache.rows.some(row => {
+        const ts = Date.parse(row.resetAt);
+        return ts > 0 && ts <= now && cache.at < ts;
+      });
+    }
     function loadQuota({ force = false, maxAge = QUOTA_MOUNT_TTL_MS } = {}) {
       const now = Date.now();
       if (!force) {
-        if (quotaCache && now - quotaCache.at < maxAge) return Promise.resolve(quotaCache);
+        if (!isQuotaStale(quotaCache, maxAge, now)) return Promise.resolve(quotaCache);
         if (quotaFailedAt && now - quotaFailedAt < QUOTA_FAIL_COOLDOWN_MS) return Promise.resolve(undefined);
       }
       quotaInflight ??= request('quota').then(
         result => {
           quotaFailedAt = 0;
-          if (result?.tier) setQuotaPlan(result.tier);
-          return (quotaCache = { rows: result.value, tier: result?.tier ?? quotaPlanName, at: Date.now() });
+          quotaDirty = false;
+          const tier = tierNameOf(result?.tier) ?? quotaPlanName;
+          if (tier) setQuotaPlan(tier);
+          return (quotaCache = { rows: result.value, tier, at: result?.updatedAt ?? Date.now() });
         },
         error => {
           quotaFailedAt = Date.now();
@@ -555,7 +582,7 @@ window.__ModuleLoader__.load({
       const load = React.useCallback(({ force = false, maxAge = QUOTA_MOUNT_TTL_MS } = {}) => {
         const now = Date.now();
         if (!force) {
-          if (quotaCache && now - quotaCache.at < maxAge) {
+          if (!isQuotaStale(quotaCache, maxAge, now)) {
             setData(quotaCache);
             return;
           }
@@ -569,22 +596,34 @@ window.__ModuleLoader__.load({
         ).finally(() => { if (alive.current) setLoading(false); });
       }, []);
       React.useEffect(() => {
-        load({ force: false, maxAge: QUOTA_MOUNT_TTL_MS });
-        if (!quotaPlanName) {
-          void request('status').then(snapshot => {
-            const plan = tierNameOf(snapshot?.tier);
-            if (plan) setQuotaPlan(plan);
-            else void request('tier', { body: { force: false } }).then(res => { const found = tierNameOf(res); if (found) setQuotaPlan(found); }, () => {});
-          }, () => {});
+        let cancelled = false;
+        async function init() {
+          if (!quotaCache || !quotaPlanName) {
+            try {
+              const snapshot = await request('status');
+              if (cancelled) return;
+              const plan = tierNameOf(snapshot?.tier);
+              if (plan) setQuotaPlan(plan);
+              const hydrated = snapshot?.quota ? syncQuotaCache(snapshot.quota) : null;
+              if (hydrated && alive.current) setData(hydrated);
+              if (!plan && !quotaPlanName) {
+                void request('tier', { body: { force: false } }).then(res => { const found = tierNameOf(res); if (found) setQuotaPlan(found); }, () => {});
+              }
+            } catch {}
+          }
+          if (!cancelled) load({ force: false, maxAge: QUOTA_MOUNT_TTL_MS });
         }
+        void init();
+        return () => { cancelled = true; };
       }, [load]);
       React.useEffect(() => {
         const prev = prevRun.current;
         prevRun.current = { sessionId, running };
         if (prev.sessionId !== sessionId || !prev.running || running) return undefined;
+        quotaDirty = true;
         const timer = setTimeout(() => {
           if (!quotaPlanName) {
-            void request('status').then(snapshot => { if (snapshot?.tier) setQuotaPlan(snapshot.tier); }, () => {});
+            void request('status').then(snapshot => { const plan = tierNameOf(snapshot?.tier); if (plan) setQuotaPlan(plan); }, () => {});
           }
           load({ force: false, maxAge: QUOTA_TURN_THROTTLE_MS });
         }, QUOTA_TURN_DELAY_MS);
@@ -778,6 +817,7 @@ window.__ModuleLoader__.load({
         void request('status').then(snapshot => {
           const plan = tierNameOf(snapshot?.tier);
           if (plan) setQuotaPlan(plan);
+          if (snapshot?.quota) syncQuotaCache(snapshot.quota);
         }, () => {});
       },
     };

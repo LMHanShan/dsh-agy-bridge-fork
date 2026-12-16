@@ -178,7 +178,21 @@ export async function apply(ctx, config = {}) {
       }
     });
   });
-  let cachedVersion, cachedQuota;
+  const quotaFile = path.join(directory, 'quota.json');
+  const savedQuota = await readJson(quotaFile, null);
+  let cachedVersion;
+  let cachedQuota = savedQuota && Array.isArray(savedQuota.value) && savedQuota.value.length && Number.isFinite(savedQuota.updatedAt) && (!savedQuota.executable || savedQuota.executable === adapter.binary())
+    ? { value: savedQuota.value, tier: savedQuota.tier ?? adapter.tier?.name ?? null, updatedAt: savedQuota.updatedAt }
+    : undefined;
+  let quotaWrite = Promise.resolve();
+  function saveQuotaCache(rows, executable = adapter.binary()) {
+    const item = { value: rows, tier: adapter.tier?.name ?? null, updatedAt: Date.now() };
+    if (executable !== adapter.binary()) return item;
+    cachedQuota = item;
+    const pending = quotaWrite.then(() => writeJson(quotaFile, { ...item, executable }));
+    quotaWrite = pending.catch(() => {});
+    return item;
+  }
   function panelModels() {
     const families = adapter.modelCache;
     if (!families) return undefined;
@@ -208,9 +222,7 @@ export async function apply(ctx, config = {}) {
     const executable = adapter.binary();
     const tierProbe = !adapter.tier && !adapter.tierProbed ? adapter.refreshTier({ force: false }).catch(() => null) : null;
     const [rows] = await Promise.all([adapter.quota(), tierProbe]);
-    const item = { value: rows, tier: adapter.tier?.name ?? null, updatedAt: Date.now() };
-    if (executable === adapter.binary()) cachedQuota = item;
-    return item;
+    return saveQuotaCache(rows, executable);
   });
   mount('models', async () => {
     await adapter.getModelFamilies(true);
