@@ -784,6 +784,52 @@ test('extractTier reads subscription plan metadata from ACP _meta and adapter pe
   assert.equal(extractTier({}), null);
   const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, tier: { name: 'Google AI Pro', id: 'g1-pro-tier' } });
   assert.equal(adapter.tier?.name, 'Google AI Pro');
+  let acquired = 0;
+  adapter.acquire = async () => { acquired++; throw new Error('should not acquire while cached'); };
+  assert.equal((await adapter.refreshTier({ force: false }))?.name, 'Google AI Pro');
+  assert.equal(acquired, 0);
   await adapter.configure({ executable: '/custom/agy', showToolActivity: true, hiddenModels: [] }, async () => {});
   assert.equal(adapter.tier, null);
+});
+
+test('refreshTier verifies cached auth before authenticate and updates on force refresh', async () => {
+  const calls = [];
+  let authed = false;
+  let remoteTier = { name: 'Google AI Pro', id: 'g1-pro-tier' };
+  const fakeClient = {
+    capabilities: { _meta: { antigravity: { tier: true } } },
+    authMethods: [{ id: 'oauth-personal' }, { id: 'gemini-api-key' }],
+    async request(method, params) {
+      calls.push([method, params]);
+      if (method === 'session/list') {
+        if (!authed) throw Object.assign(new Error('Authentication required'), { rpcCode: -32000 });
+        return { sessions: [] };
+      }
+      if (method === 'authenticate') {
+        return { _meta: { antigravity: { tier: remoteTier } } };
+      }
+      return {};
+    },
+  };
+  const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {} });
+  adapter.acquire = async () => fakeClient;
+  adapter.recordTier = function (tier) { this.tier = { ...tier, executable: this.binary(), updatedAt: 123 }; };
+
+  // Unauthenticated auto-probe stops at session/list and never invokes authenticate.
+  assert.equal(await adapter.refreshTier({ force: false }), null);
+  assert.deepEqual(calls, [['session/list', {}]]);
+
+  // Force refresh once logged in fetches Google AI Pro and caches it.
+  authed = true;
+  assert.equal((await adapter.refreshTier({ force: true }))?.name, 'Google AI Pro');
+  assert.deepEqual(calls.slice(1), [['session/list', {}], ['authenticate', { methodId: 'oauth-personal' }]]);
+
+  // Subsequent non-force calls skip ACP completely.
+  assert.equal((await adapter.refreshTier({ force: false }))?.name, 'Google AI Pro');
+  assert.equal(calls.length, 3);
+
+  // Force refresh picks up an upgraded subscription plan.
+  remoteTier = { name: 'Google AI Ultra', id: 'g1-ultra-tier' };
+  assert.equal((await adapter.refreshTier({ force: true }))?.name, 'Google AI Ultra');
+  assert.equal(calls.length, 5);
 });

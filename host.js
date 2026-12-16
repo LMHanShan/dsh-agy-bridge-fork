@@ -185,11 +185,19 @@ export async function apply(ctx, config = {}) {
     const visible = new Set(visibleModels(families, adapter.settings.hiddenModels).map(model => model.id));
     return { updatedAt: adapter.modelUpdatedAt, value: families.map(({ id, name, levels }) => ({ id, name, levels, visible: visible.has(id) })) };
   }
+  function panelTier() {
+    if (!adapter.tier?.name) return null;
+    return { value: adapter.tier.name, id: adapter.tier.id ?? null, updatedAt: adapter.tier.updatedAt ?? null };
+  }
   mount('status', () => ({
     settings: adapter.settings, process: adapter.processState, resolvedExecutable: adapter.binary(),
-    tier: adapter.tier?.name ?? null,
+    tier: panelTier(),
     version: cachedVersion ?? null, quota: cachedQuota ?? null, models: panelModels() ?? null,
   }));
+  mount('tier', async input => {
+    await adapter.refreshTier({ force: input?.force !== false });
+    return panelTier() ?? { value: null, id: null, updatedAt: Date.now() };
+  });
   mount('version', async () => {
     const executable = adapter.binary();
     const item = { value: await adapter.version(), updatedAt: Date.now() };
@@ -198,7 +206,9 @@ export async function apply(ctx, config = {}) {
   });
   mount('quota', async () => {
     const executable = adapter.binary();
-    const item = { value: await adapter.quota(), tier: adapter.tier?.name ?? null, updatedAt: Date.now() };
+    const tierProbe = !adapter.tier && !adapter.tierProbed ? adapter.refreshTier({ force: false }).catch(() => null) : null;
+    const [rows] = await Promise.all([adapter.quota(), tierProbe]);
+    const item = { value: rows, tier: adapter.tier?.name ?? null, updatedAt: Date.now() };
     if (executable === adapter.binary()) cachedQuota = item;
     return item;
   });

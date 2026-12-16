@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { AcpClient, prompt, runAgy, textBlock } from './acp.js';
+import { AcpClient, extractTier, prompt, runAgy, textBlock } from './acp.js';
 import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummary, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelModalities, modelRoute, parseModels, parseQuota, parseQuotaJson, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
 
 export const UNSUPPORTED_JSON_FLAG = /(?:unknown|unrecognized|unexpected|invalid)\s+(?:flag|option|argument)\b[^\n]*--json\b|flag provided but not defined\b[^\n]*--?json\b/i;
@@ -100,6 +100,8 @@ export class AgyAdapter {
   modelUpdatedAt = null;
   modelLookup = null;
   tier = null;
+  tierLookup = null;
+  tierProbed = false;
   saveQueue = Promise.resolve();
   disposed = false;
 
@@ -118,13 +120,50 @@ export class AgyAdapter {
     this.attachments = attachments;
   }
 
-  recordTier(tier) {
+  recordTier(tier, { forceWrite = false } = {}) {
     if (!tier?.name || typeof tier.name !== 'string' || !tier.name.trim()) return;
     const next = { name: tier.name.trim(), id: typeof tier.id === 'string' && tier.id.trim() ? tier.id.trim() : null, executable: this.binary(), updatedAt: Date.now() };
-    if (this.tier?.name === next.name && this.tier?.id === next.id && this.tier?.executable === next.executable) return;
+    if (!forceWrite && this.tier?.name === next.name && this.tier?.id === next.id && this.tier?.executable === next.executable) return;
     this.tier = next;
     const pending = this.saveQueue.then(() => writeJson(this.tierFile, next));
     this.saveQueue = pending.catch(() => {});
+  }
+
+  async refreshTier({ force = false } = {}) {
+    if (!force && (this.tier?.name || this.tierProbed)) return this.tier;
+    if (this.tierLookup) return this.tierLookup;
+    const executable = this.binary();
+    const task = (async () => {
+      const client = await this.acquire();
+      if (!client.capabilities?._meta?.antigravity?.tier) {
+        this.tierProbed = true;
+        return this.tier;
+      }
+      // Verify cached login state via read-only session/list before authenticate so no interactive login opens.
+      try {
+        await client.request('session/list', {}, 10_000);
+      } catch (error) {
+        if (force) throw error;
+        this.tierProbed = true;
+        return this.tier;
+      }
+      const methods = (client.authMethods ?? []).map(method => method?.id).filter(Boolean);
+      const methodId = ['oauth-personal', 'oauth-business'].find(id => methods.includes(id)) ?? methods[0];
+      if (!methodId) {
+        this.tierProbed = true;
+        return this.tier;
+      }
+      const result = await client.request('authenticate', { methodId }, 10_000);
+      const found = extractTier(result);
+      if (found && executable === this.binary()) {
+        this.recordTier(found, { forceWrite: force });
+      }
+      this.tierProbed = true;
+      return this.tier;
+    })();
+    this.tierLookup = task;
+    try { return await task; }
+    finally { if (this.tierLookup === task) this.tierLookup = null; }
   }
 
   binary() {
@@ -150,6 +189,8 @@ export class AgyAdapter {
       this.modelUpdatedAt = null;
       this.modelLookup = null;
       this.tier = null;
+      this.tierLookup = null;
+      this.tierProbed = false;
     }
   }
 

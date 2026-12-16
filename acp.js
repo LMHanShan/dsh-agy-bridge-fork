@@ -105,6 +105,7 @@ export class AcpClient {
     const result = await this.request('initialize', { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} }, _meta: { antigravity: { tier: true } } } });
     if (result.protocolVersion !== 1) throw new Error(`agy ACP protocol version ${result.protocolVersion} is unsupported`);
     this.capabilities = result.agentCapabilities ?? {};
+    this.authMethods = Array.isArray(result.authMethods) ? result.authMethods : [];
     this.captureTier(result);
     return result;
   }

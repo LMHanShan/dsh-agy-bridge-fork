@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
         mode: 'agy 模式', modeChoose: '默认（由 CLI 决定）', modeHelp: '仅切换 agy 的原生模式。Auto 可能在不询问的情况下执行操作。',
         default: '默认', 'accept-edits': '接受编辑', auto: '自动（可能不询问）', plan: '计划',
         executable: 'agy 可执行文件路径', executableHint: '留空先探测 ~/.local/bin/agy，再尝试系统 PATH。当前使用：{file}',
-        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaSection: 'agy 额度', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaUpdatedAt: '{at} 更新', quotaHour: '5小时', quotaHourShort: '5h', quotaWeek: '每周', quotaWeekShort: '周', quotaActive: '当前使用', quotaResetIn: '{span}后重置 · {at}', quotaDayUnit: '天', quotaHourUnit: '小时', quotaMinUnit: '分', quotaRemaining: '剩余 {percent}%', planLabel: '订阅方案',
+        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaSection: 'agy 额度', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaUpdatedAt: '{at} 更新', quotaHour: '5小时', quotaHourShort: '5h', quotaWeek: '每周', quotaWeekShort: '周', quotaActive: '当前使用', quotaResetIn: '{span}后重置 · {at}', quotaDayUnit: '天', quotaHourUnit: '小时', quotaMinUnit: '分', quotaRemaining: '剩余 {percent}%', planLabel: '订阅方案', planUnknown: '未获取', refreshPlan: '刷新订阅方案', refreshingPlan: '读取方案中…',
         linkBroken: 'agy 会话链接已损坏：{why}。为避免多耗额度，不会自动新建 agy 会话。', rebuild: '重建对话', rebuilding: '正在确认…', rebuildApproved: '已允许重建：请重试上一条消息或重新发送，将新建 agy 会话并回放可见历史。',
         permissions: '子代理与权限设置', permissionsHint: '控制 agy 子代理的三级权限网关与审批超时，保存后立即生效，无需重启。',
         permBubble: '允许子代理出沙箱请求冒泡到父会话审批', permBubbleHint: '开启后，子代理访问工作区外路径或执行非只读命令时，会在主会话弹出一次性审批卡（不含永久允许）；关闭则直接拒绝。',
@@ -44,7 +44,7 @@ window.__ModuleLoader__.load({
         mode: 'agy mode', modeChoose: 'CLI default', modeHelp: 'Changes the native agy mode only. Auto may act without asking.',
         default: 'Default', 'accept-edits': 'Accept edits', auto: 'Auto (may not ask)', plan: 'Plan',
         executable: 'agy executable path', executableHint: 'Leave blank to try ~/.local/bin/agy first, then PATH. In use: {file}',
-        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaSection: 'agy Quota', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaUpdatedAt: 'Updated {at}', quotaHour: '5h', quotaHourShort: '5h', quotaWeek: 'Weekly', quotaWeekShort: '7d', quotaActive: 'Active', quotaResetIn: 'Resets in {span} · {at}', quotaDayUnit: 'd', quotaHourUnit: 'h', quotaMinUnit: 'm', quotaRemaining: '{percent}% left', planLabel: 'Plan',
+        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaSection: 'agy Quota', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaUpdatedAt: 'Updated {at}', quotaHour: '5h', quotaHourShort: '5h', quotaWeek: 'Weekly', quotaWeekShort: '7d', quotaActive: 'Active', quotaResetIn: 'Resets in {span} · {at}', quotaDayUnit: 'd', quotaHourUnit: 'h', quotaMinUnit: 'm', quotaRemaining: '{percent}% left', planLabel: 'Plan', planUnknown: 'Not fetched', refreshPlan: 'Refresh plan', refreshingPlan: 'Checking plan…',
         linkBroken: 'The agy session link is broken: {why}. To avoid extra quota use, no new agy session is created automatically.', rebuild: 'Rebuild conversation', rebuilding: 'Confirming…', rebuildApproved: 'Rebuild allowed: retry the last message or send again; a new agy session will be created with the visible history replayed.',
         permissions: 'Subagent & permission settings', permissionsHint: 'Configure the agy subagent permission gateway and approval timeout. Takes effect immediately after saving.',
         permBubble: 'Bubble out-of-workspace subagent requests to parent session', permBubbleHint: 'When enabled, out-of-workspace reads/writes or non-read-only commands show a one-shot approval card in the parent session (never allow-always); when disabled, they are denied.',
@@ -99,6 +99,7 @@ window.__ModuleLoader__.load({
     function Panel({ t }) {
       const [data, setData] = React.useState(() => panelCache);
       const [feeds, setFeeds] = React.useState(() => starting(false));
+      const [tierFeed, setTierFeed] = React.useState({});
       const [draft, setDraft] = React.useState({});
       const [permDraft, setPermDraft] = React.useState({});
       const [modelDraft, setModelDraft] = React.useState(null);
@@ -123,7 +124,8 @@ window.__ModuleLoader__.load({
         async function load() {
           try {
             const snapshot = await request('status', { signal });
-            if (snapshot?.tier) setQuotaPlan(snapshot.tier);
+            const plan = tierNameOf(snapshot?.tier);
+            if (plan) setQuotaPlan(plan);
             if (!signal.aborted) setData(snapshot);
           } catch (error) {
             if (!signal.aborted) setStatus({ error: error.message });
@@ -131,9 +133,10 @@ window.__ModuleLoader__.load({
           if (signal.aborted) return;
           for (const key of targets) {
             void request(key, { signal }).then(value => {
-              if (value?.tier) setQuotaPlan(value.tier);
+              const plan = tierNameOf(value?.tier);
+              if (plan) setQuotaPlan(plan);
               if (signal.aborted) return;
-              setData(data => ({ ...data, [key]: value }));
+              setData(data => ({ ...data, [key]: value, ...(plan ? { tier: { ...(typeof data?.tier === 'object' ? data.tier : {}), value: plan, updatedAt: value.updatedAt ?? Date.now() } } : {}) }));
               setFeeds(feeds => ({ ...feeds, [key]: {} }));
             }, error => {
               if (!signal.aborted) setFeeds(feeds => ({ ...feeds, [key]: { error } }));
@@ -175,8 +178,11 @@ window.__ModuleLoader__.load({
           const { settings: value } = await request('settings', { body: { executable, showToolActivity } });
           setDraft({});
           const pathChanged = value.executable !== settings.executable;
-          if (pathChanged) activeRead.current?.abort();
-          setData(current => ({ ...current, settings: value, ...(pathChanged ? { version: null, quota: null, models: null } : {}) }));
+          if (pathChanged) {
+            activeRead.current?.abort();
+            setQuotaPlan(null, { allowClear: true });
+          }
+          setData(current => ({ ...current, settings: value, ...(pathChanged ? { version: null, quota: null, models: null, tier: null } : {}) }));
           setStatus({ target: 'settings', label: 'savedSettings' });
           if (pathChanged) {
             setModelDraft(null);
@@ -220,6 +226,18 @@ window.__ModuleLoader__.load({
         } catch (error) { setStatus({ target: 'models', error: error.message }); }
         finally { setPending(''); }
       }
+      async function refreshTier() {
+        setTierFeed({ loading: true });
+        try {
+          const result = await request('tier', { body: { force: true } });
+          const plan = tierNameOf(result);
+          if (plan) setQuotaPlan(plan);
+          setData(current => ({ ...current, tier: result }));
+          setTierFeed({});
+        } catch (cause) {
+          setTierFeed({ error: cause });
+        }
+      }
       const error = message => h('p', { className: 'dagy-error', role: 'alert' }, message);
       const notice = value => value?.error ? error(value.error) : value?.label ? h('p', { role: 'status' }, t(value.label)) : null;
       const rows = data?.quota?.value ?? [];
@@ -236,10 +254,16 @@ window.__ModuleLoader__.load({
         !status?.target && notice(status),
         h('section', { className: 'dagy-card' },
           h('div', { className: 'dagy-row' }, h('h3', null, t('status')),
-            h('button', { type: 'button', disabled: busy || feeds.quota.loading || autoResources.every(key => feeds[key].loading), onClick: () => { manualQuota.current = true; setStatus(undefined); refresh(); } }, t('refresh'))),
+            h('div', { className: 'dagy-row' },
+              h('button', { type: 'button', disabled: busy || tierFeed.loading, onClick: refreshTier }, t(tierFeed.loading ? 'refreshingPlan' : 'refreshPlan')),
+              h('button', { type: 'button', disabled: busy || feeds.quota.loading || autoResources.every(key => feeds[key].loading), onClick: () => { manualQuota.current = true; setStatus(undefined); refresh(); } }, t('refresh')))),
           h('dl', { className: 'dagy-fields' },
             field('version', h(React.Fragment, null, data?.version?.value ?? '—', feedNotice('version'))),
-            data?.tier && field('planLabel', data.tier),
+            field('planLabel', h(React.Fragment, null,
+              tierNameOf(data?.tier) ?? (tierFeed.loading ? '—' : t('planUnknown')),
+              tierFeed.loading && h('p', { role: 'status' }, t('loading')),
+              tierFeed.error && error(tierFeed.error.message),
+              data?.tier?.updatedAt && !tierFeed.loading ? h('small', null, t('updatedAt', { at: new Date(data.tier.updatedAt).toLocaleString() })) : null)),
             field('login', feeds.quota.loading && !rows.length ? '—' : t(login)),
             field('process', data?.process ? t(data.process) : '—')),
           login === 'signInRequired' && h('p', null, t('loginHelp')),
@@ -350,9 +374,16 @@ window.__ModuleLoader__.load({
     let quotaCache, quotaInflight, quotaFailedAt = 0;
     let quotaPlanName = null;
     let onQuotaPlanChange = null;
-    function setQuotaPlan(name) {
-      const next = typeof name === 'string' && name.trim() ? name.trim() : null;
-      if (!next || next === quotaPlanName) return;
+    function tierNameOf(value) {
+      if (typeof value === 'string' && value.trim()) return value.trim();
+      if (value && typeof value === 'object' && typeof value.value === 'string' && value.value.trim()) return value.value.trim();
+      if (value && typeof value === 'object' && typeof value.name === 'string' && value.name.trim()) return value.name.trim();
+      return null;
+    }
+    function setQuotaPlan(name, { allowClear = false } = {}) {
+      const next = tierNameOf(name);
+      if (!next && !allowClear) return;
+      if (next === quotaPlanName) return;
       quotaPlanName = next;
       try { onQuotaPlanChange?.(next); } catch {}
     }
@@ -540,7 +571,11 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         load({ force: false, maxAge: QUOTA_MOUNT_TTL_MS });
         if (!quotaPlanName) {
-          void request('status').then(snapshot => { if (snapshot?.tier) setQuotaPlan(snapshot.tier); }, () => {});
+          void request('status').then(snapshot => {
+            const plan = tierNameOf(snapshot?.tier);
+            if (plan) setQuotaPlan(plan);
+            else void request('tier', { body: { force: false } }).then(res => { const found = tierNameOf(res); if (found) setQuotaPlan(found); }, () => {});
+          }, () => {});
         }
       }, [load]);
       React.useEffect(() => {
@@ -741,7 +776,8 @@ window.__ModuleLoader__.load({
           };
         });
         void request('status').then(snapshot => {
-          if (snapshot?.tier) setQuotaPlan(snapshot.tier);
+          const plan = tierNameOf(snapshot?.tier);
+          if (plan) setQuotaPlan(plan);
         }, () => {});
       },
     };
