@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
         mode: 'agy 模式', modeChoose: '默认（由 CLI 决定）', modeHelp: '仅切换 agy 的原生模式。Auto 可能在不询问的情况下执行操作。',
         default: '默认', 'accept-edits': '接受编辑', auto: '自动（可能不询问）', plan: '计划',
         executable: 'agy 可执行文件路径', executableHint: '留空先探测 ~/.local/bin/agy，再尝试系统 PATH。当前使用：{file}',
-        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaHour: '5小时', quotaWeek: '每周', quotaRemaining: '剩余 {percent}%',
+        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaSection: 'agy 额度', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaUpdatedAt: '{at} 更新', quotaHour: '5小时', quotaWeek: '每周', quotaRemaining: '剩余 {percent}%',
         linkBroken: 'agy 会话链接已损坏：{why}。为避免多耗额度，不会自动新建 agy 会话。', rebuild: '重建对话', rebuilding: '正在确认…', rebuildApproved: '已允许重建：请重试上一条消息或重新发送，将新建 agy 会话并回放可见历史。',
         permissions: '子代理与权限设置', permissionsHint: '控制 agy 子代理的三级权限网关与审批超时，保存后立即生效，无需重启。',
         permBubble: '允许子代理出沙箱请求冒泡到父会话审批', permBubbleHint: '开启后，子代理访问工作区外路径或执行非只读命令时，会在主会话弹出一次性审批卡（不含永久允许）；关闭则直接拒绝。',
@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
         mode: 'agy mode', modeChoose: 'CLI default', modeHelp: 'Changes the native agy mode only. Auto may act without asking.',
         default: 'Default', 'accept-edits': 'Accept edits', auto: 'Auto (may not ask)', plan: 'Plan',
         executable: 'agy executable path', executableHint: 'Leave blank to try ~/.local/bin/agy first, then PATH. In use: {file}',
-        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaHour: '5h', quotaWeek: 'Weekly', quotaRemaining: '{percent}% left',
+        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaSection: 'agy Quota', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaUpdatedAt: 'Updated {at}', quotaHour: '5h', quotaWeek: 'Weekly', quotaRemaining: '{percent}% left',
         linkBroken: 'The agy session link is broken: {why}. To avoid extra quota use, no new agy session is created automatically.', rebuild: 'Rebuild conversation', rebuilding: 'Confirming…', rebuildApproved: 'Rebuild allowed: retry the last message or send again; a new agy session will be created with the visible history replayed.',
         permissions: 'Subagent & permission settings', permissionsHint: 'Configure the agy subagent permission gateway and approval timeout. Takes effect immediately after saving.',
         permBubble: 'Bubble out-of-workspace subagent requests to parent session', permBubbleHint: 'When enabled, out-of-workspace reads/writes or non-read-only commands show a one-shot approval card in the parent session (never allow-always); when disabled, they are denied.',
@@ -346,119 +346,88 @@ window.__ModuleLoader__.load({
       return quotaInflight;
     }
     const quotaCss = `
-      .dagy-q { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; box-sizing:border-box; width:calc(100% - 2 * var(--dsh-composer-side-clearance, 16px)); max-width:var(--dsh-composer-card-max-width, 952px); margin:0 auto 4px; padding:4px 14px; max-height:110px; opacity:1; overflow:hidden; background:transparent; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; transition:max-height .2s ease, opacity .18s ease, margin-bottom .2s ease, padding .2s ease; }
-      .dagy-q[data-collapsed] { max-height:0 !important; opacity:0; margin-bottom:0 !important; padding-top:0 !important; padding-bottom:0 !important; pointer-events:none; }
-      .dagy-q-head { display:flex; align-items:center; gap:4px; flex:none; color:var(--dsw-alias-label-tertiary); font-weight:500; white-space:nowrap; }
-      .dagy-q-group { display:flex; align-items:center; gap:8px; flex:none; white-space:nowrap; transition:opacity .15s; }
-      .dagy-q-group[data-dim] { opacity:.68; }
-      .dagy-q-name { color:var(--dsw-alias-label-primary); font-weight:600; }
-      .dagy-q-item { display:flex; align-items:center; gap:4px; }
-      .dagy-q-num { font-variant-numeric:tabular-nums; font-weight:600; }
-      .dagy-q-btn { margin-left:auto; display:inline-grid; place-items:center; width:22px; height:22px; flex:none; padding:0; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; }
-      .dagy-q-btn:hover:enabled { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
-      .dagy-q-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); }
-      .dagy-q-btn[data-busy] svg { animation:dagy-spin 1s linear infinite; }
-      .dagy-q-idle { color:var(--dsw-alias-label-tertiary); }
-      .dagy-q-err { color:var(--dsw-alias-state-error-primary); }
+      .dagy-qp { display:grid; gap:8px; padding:4px 6px 2px; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
+      .dagy-qp-group { display:grid; gap:5px; transition:opacity .15s; }
+      .dagy-qp-group[data-dim] { opacity:.62; }
+      .dagy-qp-name { color:var(--dsw-alias-label-primary); font-weight:600; font-size:12px; line-height:16px; }
+      .dagy-qp-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+      .dagy-qp-item { display:grid; gap:3px; min-width:0; }
+      .dagy-qp-row { display:flex; align-items:baseline; justify-content:space-between; gap:4px; }
+      .dagy-qp-period { color:var(--dsw-alias-label-tertiary); font-size:11px; white-space:nowrap; }
+      .dagy-qp-num { font-variant-numeric:tabular-nums; font-weight:600; font-size:12px; }
+      .dagy-qp-track { height:4px; border-radius:999px; background:var(--dsw-alias-interactive-bg-hover); overflow:hidden; }
+      .dagy-qp-fill { height:100%; border-radius:inherit; transition:width .2s ease; }
+      .dagy-qp-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:22px; }
+      .dagy-qp-meta { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-tertiary); font-size:11px; }
+      .dagy-qp-idle { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-tertiary); font-size:12px; }
+      .dagy-qp-err { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-state-error-primary); font-size:11px; }
+      .dagy-qp-btn { display:inline-grid; place-items:center; width:22px; height:22px; flex:none; padding:0; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; }
+      .dagy-qp-btn:hover:enabled { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-label-primary); }
+      .dagy-qp-btn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); }
+      .dagy-qp-btn:disabled { cursor:default; }
+      .dagy-qp-btn[data-busy] svg { animation:dagy-spin 1s linear infinite; }
       @keyframes dagy-spin { to { transform:rotate(360deg); } }
     `;
     const quotaColor = remaining => remaining < 10 ? 'var(--dsw-alias-state-error-primary)' : remaining < 30 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)';
 
-    function QuotaStrip({ t, sessionId, model }) {
+    function QuotaCard({ t, model }) {
       const [data, setData] = React.useState(() => quotaCache);
       const [error, setError] = React.useState();
       const [loading, setLoading] = React.useState(false);
-      const [collapsed, setCollapsed] = React.useState(false);
-      const [lift, setLift] = React.useState(0);
-      const stripRef = React.useRef(null);
+      const alive = React.useRef(true);
+      React.useEffect(() => {
+        alive.current = true;
+        return () => { alive.current = false; };
+      }, []);
       const load = React.useCallback(() => {
         setLoading(true);
         setError(undefined);
         loadQuota().then(
-          value => { if (value) setData(value); setError(undefined); },
-          cause => setError(cause.message),
-        ).finally(() => setLoading(false));
-      }, []);
-      React.useEffect(() => { setCollapsed(false); setLift(0); }, [sessionId]);
-      React.useEffect(() => {
-        if (collapsed) return undefined;
-        let raf = requestAnimationFrame(() => {
-          const strip = stripRef.current;
-          if (!strip) return;
-          const sr = strip.getBoundingClientRect();
-          if (sr.height <= 0 || sr.width <= 0) return;
-          let node = strip;
-          let overlap = 0;
-          for (let i = 0; i < 4 && node && node !== document.body; i++, node = node.parentElement) {
-            const next = node.nextElementSibling;
-            if (!next) continue;
-            const nr = next.getBoundingClientRect();
-            if (nr.height > 20 && nr.right > sr.left && nr.left < sr.right) {
-              const rawBottom = sr.bottom - lift;
-              overlap = Math.ceil(rawBottom - nr.top);
-              break;
-            }
-          }
-          const target = overlap > 0 ? Math.min(36, overlap + 8) : 0;
-          setLift(prev => (prev === target ? prev : target));
-        });
-        return () => cancelAnimationFrame(raf);
-      }, [sessionId, data, error, collapsed, lift]);
-      React.useEffect(() => {
-        const lastTop = new WeakMap();
-        let lockUntil = 0;
-        const onScroll = event => {
-          const el = event.target;
-          const strip = stripRef.current;
-          if (!strip || !(el instanceof HTMLElement) || strip.contains(el)) return;
-          if (el.matches('textarea, input, select')) return;
-          if (el.scrollHeight <= el.clientHeight + 20) return;
-          const sr = strip.getBoundingClientRect();
-          const er = el.getBoundingClientRect();
-          if (sr.width > 0 && (er.right <= sr.left || er.left >= sr.right)) return;
-          const top = el.scrollTop;
-          const prev = lastTop.get(el);
-          lastTop.set(el, top);
-          if (prev === undefined || Date.now() < lockUntil) return;
-          const distFromBottom = el.scrollHeight - el.clientHeight - top;
-          if (top < prev - 4 && distFromBottom > 32) {
-            setCollapsed(c => { if (!c) lockUntil = Date.now() + 260; return true; });
-          } else if (distFromBottom <= 24 || top > prev + 12) {
-            setCollapsed(c => { if (c) lockUntil = Date.now() + 260; return false; });
-          }
-        };
-        document.addEventListener('scroll', onScroll, { capture: true, passive: true });
-        return () => document.removeEventListener('scroll', onScroll, { capture: true });
+          value => { if (alive.current) { if (value) setData(value); setError(undefined); } },
+          cause => { if (alive.current) setError(cause.message); },
+        ).finally(() => { if (alive.current) setLoading(false); });
       }, []);
       const current = /gemini/i.test(model ?? '') ? 'gemini' : /claude|gpt|opus|sonnet/i.test(model ?? '') ? 'claudeGpt' : undefined;
       const rows = data?.rows ?? [];
-      return h('div', { ref: stripRef, className: 'dagy-q', role: 'group', 'aria-label': t('quotaLabel'), style: !collapsed && lift ? { paddingBottom: `${4 + lift}px` } : undefined, ...(collapsed ? { 'data-collapsed': '', 'aria-hidden': true } : {}) },
+      const refreshBtn = h('button', { type: 'button', className: 'dagy-qp-btn', title: t('quotaRefresh'), 'aria-label': t('quotaRefresh'), disabled: loading, ...(loading ? { 'data-busy': '' } : {}), onClick: load },
+        h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+          h('path', { d: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7' })));
+      const updatedLabel = data?.at ? new Date(data.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      return h('div', { className: 'dagy-qp', role: 'group', 'aria-label': t('quotaLabel') },
         h('style', null, quotaCss),
-        h('span', { className: 'dagy-q-head' },
-          h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-            h('path', { d: 'M12 3v18M5 9l7-6 7 6M5 15l7 6 7-6' })), t('quotaLabel')),
-        ['gemini', 'claudeGpt'].map(group => {
-          const items = rows.filter(row => row.group === group).sort((a, b) => (a.period === 'fiveHours') - (b.period === 'fiveHours'));
+        !!rows.length && ['gemini', 'claudeGpt'].map(group => {
+          const items = rows.filter(row => row.group === group).sort((a, b) => (a.period === 'week') - (b.period === 'week'));
           if (!items.length) return null;
-          return h('div', { key: group, className: 'dagy-q-group', ...(current && current !== group ? { 'data-dim': '' } : {}) },
-            h('span', { className: 'dagy-q-name' }, t(group === 'gemini' ? 'gemini' : 'claudeGpt').replace(/ ?(模型|models)$/i, '')),
-            items.map(row => h('span', { key: row.period, className: 'dagy-q-item', title: `${t(row.period === 'week' ? 'week' : 'fiveHours')} · ${Date.parse(row.resetAt) > 0 ? t('reset', { at: new Date(row.resetAt).toLocaleString() }) : t('resetUnused')}` },
-              h('span', null, t(row.period === 'week' ? 'quotaWeek' : 'quotaHour')),
-              h('span', { className: 'dagy-q-num', style: { color: quotaColor(row.remaining) } }, `${row.remaining}%`))));
+          return h('div', { key: group, className: 'dagy-qp-group', ...(current && current !== group ? { 'data-dim': '' } : {}) },
+            h('span', { className: 'dagy-qp-name' }, t(group === 'gemini' ? 'gemini' : 'claudeGpt').replace(/ ?(模型|models)$/i, '')),
+            h('div', { className: 'dagy-qp-grid' },
+              items.map(row => {
+                const color = quotaColor(row.remaining);
+                const pct = Math.max(0, Math.min(100, Number(row.remaining) || 0));
+                const tip = `${t(row.period === 'week' ? 'week' : 'fiveHours')} · ${Date.parse(row.resetAt) > 0 ? t('reset', { at: new Date(row.resetAt).toLocaleString() }) : t('resetUnused')}`;
+                return h('div', { key: row.period, className: 'dagy-qp-item', title: tip },
+                  h('div', { className: 'dagy-qp-row' },
+                    h('span', { className: 'dagy-qp-period' }, t(row.period === 'week' ? 'quotaWeek' : 'quotaHour')),
+                    h('span', { className: 'dagy-qp-num', style: { color } }, `${row.remaining}%`)),
+                  h('div', { className: 'dagy-qp-track', 'aria-hidden': true },
+                    h('div', { className: 'dagy-qp-fill', style: { width: `${pct}%`, background: color } })));
+              })));
         }),
-        error && h('span', { className: 'dagy-q-err', role: 'alert', title: error }, t('quotaFailed')),
-        !rows.length && !error && h('span', { className: loading ? undefined : 'dagy-q-idle' }, t(loading ? 'loading' : 'quotaIdle')),
-        h('button', { type: 'button', className: 'dagy-q-btn', title: t('quotaRefresh'), 'aria-label': t('quotaRefresh'), disabled: loading, ...(loading ? { 'data-busy': '' } : {}), onClick: load },
-          h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
-            h('path', { d: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7' }))));
+        h('div', { className: 'dagy-qp-bar' },
+          error ? h('span', { className: 'dagy-qp-err', role: 'alert', title: error }, t('quotaFailed'))
+            : loading ? h('span', { className: 'dagy-qp-meta' }, t('loading'))
+              : !rows.length ? h('span', { className: 'dagy-qp-idle' }, t('quotaIdle'))
+                : updatedLabel ? h('span', { className: 'dagy-qp-meta', title: new Date(data.at).toLocaleString() }, t('quotaUpdatedAt', { at: updatedLabel }))
+                  : h('span'),
+          refreshBtn));
     }
 
-    function QuotaDock({ t, sessionId, useSession, useProjection }) {
+    function QuotaSection({ t, sessionId, useSession, useProjection }) {
       const provider = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.provider);
       const model = useProjection('modelSelection', state => (state?.next ?? state?.lastUsed)?.model);
       const preset = useProjection('agentPreset', state => state);
       const delegated = useSession(state => state.subagent != null);
-      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaStrip, { t, sessionId, model });
+      return !sessionId || delegated || provider !== 'agy' && preset !== 'agy' ? null : h(QuotaCard, { t, model });
     }
 
     function LinkBanner({ t, sessionId, useSession, useProjection }) {
@@ -553,9 +522,13 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock', id: `${NS}-link`, order: 20, locale: NS,
         }, LinkBanner));
-        ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-          name: 'conversation.input.dock', id: `${NS}-quota`, order: 30, locale: NS,
-        }, QuotaDock));
+        ctx.slots.inject('conversation.session.panel.section', () => {
+          try {
+            return ctx.slots.register({
+              name: 'conversation.session.panel.section', id: `${NS}-quota`, order: 20, locale: NS, label: () => t('quotaSection'),
+            }, QuotaSection);
+          } catch { return () => {}; }
+        });
       },
     };
   },
