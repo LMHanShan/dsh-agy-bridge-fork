@@ -532,9 +532,11 @@ test('image-capable models are advertised and attached images reach agy as ACP i
   const withImage = { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'what is this' }, { type: 'image', attachment: ref }] };
   assert.deepEqual(planPrompt([withImage]).images, [ref]);
   assert.equal(planPrompt([user('u2', 'plain')]).images, undefined);
+  let requestedTarget;
   const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, ask: async () => undefined,
     getAgent: () => ({ session: { header: {} } }), cwdOf: () => '.',
-    attachments: () => ({ readImageRequest: async () => ({ data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' }) }) });
+    attachments: () => ({ readImageRequest: async (_ref, target) => { requestedTarget = target; return { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' }; } }) });
+  assert.deepEqual(adapter.imageRequestTarget('agy', 'gemini-4-neon', ref), { width: 1, height: 1, maxImageBytes: 3, imageTargetBytes: 3 });
   adapter.save = async () => {};
   adapter.modelCache = models;
   let sent;
@@ -544,6 +546,7 @@ test('image-capable models are advertised and attached images reach agy as ACP i
   adapter.close = async () => {};
   const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
   await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', sessionId: 'img', messages: [withImage] }));
+  assert.deepEqual(requestedTarget, { width: 1, height: 1, maxImageBytes: 3, imageTargetBytes: 3 });
   assert.deepEqual(sent, [{ type: 'text', text: 'what is this' }, { type: 'image', data: 'AQID', mimeType: 'image/png' }]);
 });
 

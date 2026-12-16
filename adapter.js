@@ -211,7 +211,9 @@ export class AgyAdapter {
     return Object.freeze({ mode: 'normal', maxRetries: 0, retryableCodes: Object.freeze(['RATE_LIMIT']), initialDelayMs: 500, maxDelayMs: 10_000, jitterRatio: 0.1 });
   }
   imageRequestPricing() { return undefined; }
-  imageRequestTarget(_provider, _model, { width, height, bytes }) { return { width, height, maxBytes: bytes }; }
+  imageRequestTarget(_provider, _model, { width, height, bytes }) {
+    return { width, height, maxImageBytes: bytes, imageTargetBytes: bytes };
+  }
 
   // Interjection while agy is answering: 'cancel' cancels the turn so the queued DSH message goes out at once.
   interrupt(id) {
@@ -277,7 +279,7 @@ export class AgyAdapter {
   async imageBlock(ref, signal) {
     const store = this.attachments?.();
     if (!store) throw invalid('当前 DSH 没有可用的附件服务，无法把图片发给 agy。');
-    const image = await store.readImageRequest(ref, { width: ref.width, height: ref.height, maxBytes: ref.bytes }, signal);
+    const image = await store.readImageRequest(ref, this.imageRequestTarget('agy', undefined, ref), signal);
     return { type: 'image', data: Buffer.from(image.data).toString('base64'), mimeType: image.mediaType };
   }
 
