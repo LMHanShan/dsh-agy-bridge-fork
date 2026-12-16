@@ -127,7 +127,13 @@ window.__ModuleLoader__.load({
             const plan = tierNameOf(snapshot?.tier);
             if (plan) setQuotaPlan(plan);
             if (snapshot?.quota) syncQuotaCache(snapshot.quota);
-            if (!signal.aborted) setData(snapshot);
+            if (!signal.aborted) {
+              setData(prev => ({
+                ...snapshot,
+                quota: snapshot?.quota ?? prev?.quota ?? (quotaCache ? { value: quotaCache.rows, tier: quotaCache.tier, updatedAt: quotaCache.at } : null),
+                tier: snapshot?.tier ?? prev?.tier ?? (quotaPlanName ? { value: quotaPlanName } : null),
+              }));
+            }
           } catch (error) {
             if (!signal.aborted) setStatus({ error: error.message });
           }
@@ -182,8 +188,7 @@ window.__ModuleLoader__.load({
           const pathChanged = value.executable !== settings.executable;
           if (pathChanged) {
             activeRead.current?.abort();
-            quotaCache = undefined;
-            quotaDirty = false;
+            clearQuotaCache();
             setQuotaPlan(null, { allowClear: true });
           }
           setData(current => ({ ...current, settings: value, ...(pathChanged ? { version: null, quota: null, models: null, tier: null } : {}) }));
@@ -375,9 +380,37 @@ window.__ModuleLoader__.load({
     const QUOTA_TURN_THROTTLE_MS = 60_000;
     const QUOTA_FAIL_COOLDOWN_MS = 60_000;
     const QUOTA_TURN_DELAY_MS = 2_000;
-    let quotaCache, quotaInflight, quotaFailedAt = 0, quotaDirty = false;
-    let quotaPlanName = null;
+    const QUOTA_CACHE_KEY = 'dsh.agy.quotaCache.v1';
+    const PLAN_CACHE_KEY = 'dsh.agy.planName.v1';
+    function readStorage(key) {
+      try {
+        if (typeof localStorage === 'undefined') return null;
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch { return null; }
+    }
+    function writeStorage(key, value) {
+      try {
+        if (typeof localStorage === 'undefined') return;
+        if (value == null) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify(value));
+      } catch {}
+    }
+    let quotaCache = (() => {
+      const saved = readStorage(QUOTA_CACHE_KEY);
+      return saved && Array.isArray(saved.rows) && saved.rows.length && Number.isFinite(saved.at) ? saved : undefined;
+    })();
+    let quotaInflight, quotaFailedAt = 0, quotaDirty = false;
+    let quotaPlanName = (() => {
+      const saved = readStorage(PLAN_CACHE_KEY);
+      return typeof saved === 'string' && saved.trim() ? saved.trim() : null;
+    })();
     let onQuotaPlanChange = null;
+    function clearQuotaCache() {
+      quotaCache = undefined;
+      quotaDirty = false;
+      writeStorage(QUOTA_CACHE_KEY, null);
+    }
     function tierNameOf(value) {
       if (typeof value === 'string' && value.trim()) return value.trim();
       if (value && typeof value === 'object' && typeof value.value === 'string' && value.value.trim()) return value.value.trim();
@@ -389,6 +422,7 @@ window.__ModuleLoader__.load({
       if (!next && !allowClear) return;
       if (next === quotaPlanName) return;
       quotaPlanName = next;
+      writeStorage(PLAN_CACHE_KEY, next);
       try { onQuotaPlanChange?.(next); } catch {}
     }
     function syncQuotaCache(item) {
@@ -400,6 +434,7 @@ window.__ModuleLoader__.load({
       if (!quotaCache || at >= quotaCache.at) {
         quotaCache = { rows, tier, at };
         quotaDirty = false;
+        writeStorage(QUOTA_CACHE_KEY, quotaCache);
       }
       return quotaCache;
     }
@@ -424,7 +459,9 @@ window.__ModuleLoader__.load({
           quotaDirty = false;
           const tier = tierNameOf(result?.tier) ?? quotaPlanName;
           if (tier) setQuotaPlan(tier);
-          return (quotaCache = { rows: result.value, tier, at: result?.updatedAt ?? Date.now() });
+          quotaCache = { rows: result.value, tier, at: result?.updatedAt ?? Date.now() };
+          writeStorage(QUOTA_CACHE_KEY, quotaCache);
+          return quotaCache;
         },
         error => {
           quotaFailedAt = Date.now();
@@ -679,10 +716,11 @@ window.__ModuleLoader__.load({
         }),
         h('div', { className: 'dagy-qp-bar' },
           error ? h('span', { className: 'dagy-qp-err', role: 'alert', title: error }, t('quotaFailed'))
-            : loading ? h('span', { className: 'dagy-qp-meta' }, t('loading'))
-              : !rows.length ? h('span', { className: 'dagy-qp-idle' }, t('quotaIdle'))
-                : updatedLabel ? h('span', { className: 'dagy-qp-meta', title: new Date(data.at).toLocaleString() }, t('quotaUpdatedAt', { at: updatedLabel }))
-                  : h('span'),
+            : loading && updatedLabel ? h('span', { className: 'dagy-qp-meta', title: new Date(data.at).toLocaleString() }, `${t('quotaUpdatedAt', { at: updatedLabel })} · ${t('loading')}`)
+              : loading ? h('span', { className: 'dagy-qp-meta' }, t('loading'))
+                : !rows.length ? h('span', { className: 'dagy-qp-idle' }, t('quotaIdle'))
+                  : updatedLabel ? h('span', { className: 'dagy-qp-meta', title: new Date(data.at).toLocaleString() }, t('quotaUpdatedAt', { at: updatedLabel }))
+                    : h('span'),
           refreshBtn));
     }
 
