@@ -3,6 +3,8 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
+    let createPortal;
+    try { createPortal = require('react-dom')?.createPortal; } catch {}
     const NS = 'dsh-agy-bridge';
     const dictionaries = {
       zh: {
@@ -18,7 +20,7 @@ window.__ModuleLoader__.load({
         mode: 'agy 模式', modeChoose: '默认（由 CLI 决定）', modeHelp: '仅切换 agy 的原生模式。Auto 可能在不询问的情况下执行操作。',
         default: '默认', 'accept-edits': '接受编辑', auto: '自动（可能不询问）', plan: '计划',
         executable: 'agy 可执行文件路径', executableHint: '留空先探测 ~/.local/bin/agy，再尝试系统 PATH。当前使用：{file}',
-        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaSection: 'agy 额度', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaUpdatedAt: '{at} 更新', quotaHour: '5小时', quotaWeek: '每周', quotaRemaining: '剩余 {percent}%',
+        interject: '插话', interjectHelp: 'agy 回答过程中发送消息时：排队＝等本轮结束再发；并入＝送进当前回合，agy 做完手头的工具后处理；打断＝立刻取消当前回合再发（会中断正在执行的工具）。', interjectQueue: '排队', interjectSteer: '并入', interjectCancel: '打断', quotaSection: 'agy 额度', quotaLabel: '额度', quotaRefresh: '刷新额度', quotaIdle: '未查询，点击刷新', quotaFailed: '额度读取失败', quotaUpdatedAt: '{at} 更新', quotaHour: '5小时', quotaHourShort: '5h', quotaWeek: '每周', quotaWeekShort: '周', quotaActive: '当前使用', quotaResetIn: '{span}后重置 · {at}', quotaDayUnit: '天', quotaHourUnit: '小时', quotaMinUnit: '分', quotaRemaining: '剩余 {percent}%', planLabel: '订阅方案',
         linkBroken: 'agy 会话链接已损坏：{why}。为避免多耗额度，不会自动新建 agy 会话。', rebuild: '重建对话', rebuilding: '正在确认…', rebuildApproved: '已允许重建：请重试上一条消息或重新发送，将新建 agy 会话并回放可见历史。',
         permissions: '子代理与权限设置', permissionsHint: '控制 agy 子代理的三级权限网关与审批超时，保存后立即生效，无需重启。',
         permBubble: '允许子代理出沙箱请求冒泡到父会话审批', permBubbleHint: '开启后，子代理访问工作区外路径或执行非只读命令时，会在主会话弹出一次性审批卡（不含永久允许）；关闭则直接拒绝。',
@@ -42,7 +44,7 @@ window.__ModuleLoader__.load({
         mode: 'agy mode', modeChoose: 'CLI default', modeHelp: 'Changes the native agy mode only. Auto may act without asking.',
         default: 'Default', 'accept-edits': 'Accept edits', auto: 'Auto (may not ask)', plan: 'Plan',
         executable: 'agy executable path', executableHint: 'Leave blank to try ~/.local/bin/agy first, then PATH. In use: {file}',
-        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaSection: 'agy Quota', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaUpdatedAt: 'Updated {at}', quotaHour: '5h', quotaWeek: 'Weekly', quotaRemaining: '{percent}% left',
+        interject: 'Interject', interjectHelp: 'When you send a message while agy is answering: Queue = send after the turn ends; Steer = join the running turn, agy handles it after its current tool; Cancel = cancel the turn now and send (interrupts a running tool).', interjectQueue: 'Queue', interjectSteer: 'Steer', interjectCancel: 'Cancel', quotaSection: 'agy Quota', quotaLabel: 'Quota', quotaRefresh: 'Refresh quota', quotaIdle: 'Click refresh to check', quotaFailed: 'Could not read quota', quotaUpdatedAt: 'Updated {at}', quotaHour: '5h', quotaHourShort: '5h', quotaWeek: 'Weekly', quotaWeekShort: '7d', quotaActive: 'Active', quotaResetIn: 'Resets in {span} · {at}', quotaDayUnit: 'd', quotaHourUnit: 'h', quotaMinUnit: 'm', quotaRemaining: '{percent}% left', planLabel: 'Plan',
         linkBroken: 'The agy session link is broken: {why}. To avoid extra quota use, no new agy session is created automatically.', rebuild: 'Rebuild conversation', rebuilding: 'Confirming…', rebuildApproved: 'Rebuild allowed: retry the last message or send again; a new agy session will be created with the visible history replayed.',
         permissions: 'Subagent & permission settings', permissionsHint: 'Configure the agy subagent permission gateway and approval timeout. Takes effect immediately after saving.',
         permBubble: 'Bubble out-of-workspace subagent requests to parent session', permBubbleHint: 'When enabled, out-of-workspace reads/writes or non-read-only commands show a one-shot approval card in the parent session (never allow-always); when disabled, they are denied.',
@@ -121,6 +123,7 @@ window.__ModuleLoader__.load({
         async function load() {
           try {
             const snapshot = await request('status', { signal });
+            if (snapshot?.tier) setQuotaPlan(snapshot.tier);
             if (!signal.aborted) setData(snapshot);
           } catch (error) {
             if (!signal.aborted) setStatus({ error: error.message });
@@ -128,6 +131,7 @@ window.__ModuleLoader__.load({
           if (signal.aborted) return;
           for (const key of targets) {
             void request(key, { signal }).then(value => {
+              if (value?.tier) setQuotaPlan(value.tier);
               if (signal.aborted) return;
               setData(data => ({ ...data, [key]: value }));
               setFeeds(feeds => ({ ...feeds, [key]: {} }));
@@ -235,6 +239,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', disabled: busy || feeds.quota.loading || autoResources.every(key => feeds[key].loading), onClick: () => { manualQuota.current = true; setStatus(undefined); refresh(); } }, t('refresh'))),
           h('dl', { className: 'dagy-fields' },
             field('version', h(React.Fragment, null, data?.version?.value ?? '—', feedNotice('version'))),
+            data?.tier && field('planLabel', data.tier),
             field('login', feeds.quota.loading && !rows.length ? '—' : t(login)),
             field('process', data?.process ? t(data.process) : '—')),
           login === 'signInRequired' && h('p', null, t('loginHelp')),
@@ -343,6 +348,14 @@ window.__ModuleLoader__.load({
     const QUOTA_FAIL_COOLDOWN_MS = 60_000;
     const QUOTA_TURN_DELAY_MS = 2_000;
     let quotaCache, quotaInflight, quotaFailedAt = 0;
+    let quotaPlanName = null;
+    let onQuotaPlanChange = null;
+    function setQuotaPlan(name) {
+      const next = typeof name === 'string' && name.trim() ? name.trim() : null;
+      if (!next || next === quotaPlanName) return;
+      quotaPlanName = next;
+      try { onQuotaPlanChange?.(next); } catch {}
+    }
     function loadQuota({ force = false, maxAge = QUOTA_MOUNT_TTL_MS } = {}) {
       const now = Date.now();
       if (!force) {
@@ -352,7 +365,8 @@ window.__ModuleLoader__.load({
       quotaInflight ??= request('quota').then(
         result => {
           quotaFailedAt = 0;
-          return (quotaCache = { rows: result.value, at: Date.now() });
+          if (result?.tier) setQuotaPlan(result.tier);
+          return (quotaCache = { rows: result.value, tier: result?.tier ?? quotaPlanName, at: Date.now() });
         },
         error => {
           quotaFailedAt = Date.now();
@@ -361,19 +375,36 @@ window.__ModuleLoader__.load({
       ).finally(() => { quotaInflight = undefined; });
       return quotaInflight;
     }
+    function formatResetLine(resetAt, t) {
+      const ts = Date.parse(resetAt);
+      if (!(ts > 0)) return t('resetUnused');
+      const shortAt = new Date(ts).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      const diffMs = ts - Date.now();
+      if (diffMs <= 60_000) return t('reset', { at: shortAt });
+      const totalMins = Math.round(diffMs / 60_000);
+      const days = Math.floor(totalMins / 1440);
+      const hours = Math.floor((totalMins % 1440) / 60);
+      const mins = totalMins % 60;
+      const parts = [];
+      if (days) parts.push(`${days}${t('quotaDayUnit')}`);
+      if (hours) parts.push(`${hours}${t('quotaHourUnit')}`);
+      if (!days && mins) parts.push(`${mins}${t('quotaMinUnit')}`);
+      return t('quotaResetIn', { span: parts.join(' '), at: shortAt });
+    }
     const quotaCss = `
-      .dagy-qp { display:grid; gap:8px; padding:4px 6px 2px; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
-      .dagy-qp-group { display:grid; gap:5px; transition:opacity .15s; }
-      .dagy-qp-group[data-dim] { opacity:.62; }
-      .dagy-qp-name { color:var(--dsw-alias-label-primary); font-weight:600; font-size:12px; line-height:16px; }
-      .dagy-qp-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
-      .dagy-qp-item { display:grid; gap:3px; min-width:0; }
-      .dagy-qp-row { display:flex; align-items:baseline; justify-content:space-between; gap:4px; }
-      .dagy-qp-period { color:var(--dsw-alias-label-tertiary); font-size:11px; white-space:nowrap; }
+      .dagy-qp { display:grid; gap:4px; padding:2px 6px 2px; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
+      .dagy-qp-list { display:grid; gap:2px; }
+      .dagy-qp-rowbtn { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; margin:0 -4px; border-radius:8px; cursor:pointer; user-select:none; transition:background .14s ease, opacity .14s ease; }
+      .dagy-qp-rowbtn[data-dim] { opacity:.66; }
+      .dagy-qp-rowbtn:hover, .dagy-qp-rowbtn:focus-visible, .dagy-qp-rowbtn[data-open] { opacity:1; background:var(--dsw-alias-interactive-bg-hover); outline:none; }
+      .dagy-qp-rowbtn:focus-visible { outline:2px solid var(--dsw-alias-state-business-primary); outline-offset:-2px; }
+      .dagy-qp-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-primary); font-weight:600; font-size:12px; line-height:17px; text-decoration:underline; text-decoration-color:transparent; text-underline-offset:3px; transition:text-decoration-color .14s ease; }
+      .dagy-qp-rowbtn:hover .dagy-qp-name, .dagy-qp-rowbtn[data-open] .dagy-qp-name { text-decoration-color:var(--dsw-alias-label-tertiary); }
+      .dagy-qp-vals { display:inline-flex; align-items:center; gap:8px; flex:none; }
+      .dagy-qp-pair { display:inline-flex; align-items:baseline; gap:3px; white-space:nowrap; }
+      .dagy-qp-period { color:var(--dsw-alias-label-tertiary); font-size:11px; }
       .dagy-qp-num { font-variant-numeric:tabular-nums; font-weight:600; font-size:12px; }
-      .dagy-qp-track { height:4px; border-radius:999px; background:var(--dsw-alias-interactive-bg-hover); overflow:hidden; }
-      .dagy-qp-fill { height:100%; border-radius:inherit; transition:width .2s ease; }
-      .dagy-qp-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:22px; }
+      .dagy-qp-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:22px; margin-top:2px; }
       .dagy-qp-meta { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-tertiary); font-size:11px; }
       .dagy-qp-idle { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-tertiary); font-size:12px; }
       .dagy-qp-err { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-state-error-primary); font-size:11px; }
@@ -383,19 +414,113 @@ window.__ModuleLoader__.load({
       .dagy-qp-btn:disabled { cursor:default; }
       .dagy-qp-btn[data-busy] svg { animation:dagy-spin 1s linear infinite; }
       @keyframes dagy-spin { to { transform:rotate(360deg); } }
+      .dagy-qp-pop { position:fixed; z-index:400; box-sizing:border-box; width:min(276px, calc(100vw - 16px)); padding:12px 14px; border-radius:var(--dsw-radius-lg, 12px); border:1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .08)); background:var(--dsw-alias-bg-layer-1, #fff); box-shadow:var(--dsw-elevation-prominent, 0 8px 28px rgba(0, 0, 0, .14)); color:var(--dsw-alias-label-primary); font-size:12px; line-height:17px; pointer-events:auto; animation:dagy-pop-in .12s ease-out; }
+      @keyframes dagy-pop-in { from { opacity:0; transform:translateX(4px); } to { opacity:1; transform:translateX(0); } }
+      .dagy-qp-pop-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:10px; }
+      .dagy-qp-pop-title { font-size:14px; font-weight:600; line-height:20px; color:var(--dsw-alias-label-primary); }
+      .dagy-qp-pop-tag { flex:none; font-size:11px; font-weight:500; color:var(--dsw-alias-label-tertiary); }
+      .dagy-qp-pop-body { display:grid; gap:10px; }
+      .dagy-qp-pop-item { display:grid; gap:4px; }
+      .dagy-qp-pop-row { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+      .dagy-qp-pop-period { font-size:12px; color:var(--dsw-alias-label-secondary); }
+      .dagy-qp-pop-pct { font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; }
+      .dagy-qp-track { height:6px; border-radius:999px; background:var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, .06)); overflow:hidden; }
+      .dagy-qp-fill { height:100%; border-radius:inherit; transition:width .2s ease; }
+      .dagy-qp-pop-reset { font-size:11px; color:var(--dsw-alias-label-tertiary); line-height:15px; }
+      .dagy-qp-pop-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .08)); font-size:11px; color:var(--dsw-alias-label-tertiary); }
     `;
     const quotaColor = remaining => remaining < 10 ? 'var(--dsw-alias-state-error-primary)' : remaining < 30 ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-success-primary)';
+
+    function QuotaHoverCard({ t, group, items, active, planName, updatedLabel, anchorEl, onEnter, onLeave }) {
+      const tipRef = React.useRef(null);
+      const [pos, setPos] = React.useState(null);
+      const place = React.useCallback(() => {
+        if (!anchorEl || !tipRef.current || typeof window === 'undefined') return;
+        const rowRect = anchorEl.getBoundingClientRect();
+        const panelEl = anchorEl.closest?.('[data-session-panel]');
+        const panelRect = panelEl ? panelEl.getBoundingClientRect() : rowRect;
+        const tipRect = tipRef.current.getBoundingClientRect();
+        const pad = 8;
+        const gap = 10;
+        let left = panelRect.left - tipRect.width - gap;
+        let top = rowRect.top - 12;
+        if (left < pad) {
+          left = Math.max(pad, Math.min(window.innerWidth - tipRect.width - pad, rowRect.left));
+          top = rowRect.top - tipRect.height - gap;
+          if (top < pad) top = Math.min(window.innerHeight - tipRect.height - pad, rowRect.bottom + gap);
+        } else {
+          top = Math.max(pad, Math.min(window.innerHeight - tipRect.height - pad, top));
+        }
+        setPos({ left: Math.round(left), top: Math.round(top) });
+      }, [anchorEl]);
+      React.useLayoutEffect(() => { place(); }, [place, group, items]);
+      React.useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        window.addEventListener('scroll', place, true);
+        window.addEventListener('resize', place);
+        return () => {
+          window.removeEventListener('scroll', place, true);
+          window.removeEventListener('resize', place);
+        };
+      }, [place]);
+      const card = h('div', {
+        ref: tipRef,
+        className: 'dagy-qp-pop',
+        role: 'tooltip',
+        style: pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : { left: '-9999px', top: '-9999px', visibility: 'hidden' },
+        onMouseEnter: onEnter,
+        onMouseLeave: onLeave,
+      },
+        h('div', { className: 'dagy-qp-pop-head' },
+          h('span', { className: 'dagy-qp-pop-title' }, t(group === 'gemini' ? 'gemini' : 'claudeGpt')),
+          active && h('span', { className: 'dagy-qp-pop-tag' }, t('quotaActive'))),
+        h('div', { className: 'dagy-qp-pop-body' },
+          items.map(row => {
+            const color = quotaColor(row.remaining);
+            const pct = Math.max(0, Math.min(100, Number(row.remaining) || 0));
+            return h('div', { key: row.period, className: 'dagy-qp-pop-item' },
+              h('div', { className: 'dagy-qp-pop-row' },
+                h('span', { className: 'dagy-qp-pop-period' }, t(row.period === 'week' ? 'week' : 'fiveHours')),
+                h('span', { className: 'dagy-qp-pop-pct', style: { color } }, `${row.remaining}%`)),
+              h('div', { className: 'dagy-qp-track', 'aria-hidden': true },
+                h('div', { className: 'dagy-qp-fill', style: { width: `${pct}%`, background: color } })),
+              h('span', { className: 'dagy-qp-pop-reset' }, formatResetLine(row.resetAt, t)));
+          })),
+        h('div', { className: 'dagy-qp-pop-foot' },
+          h('span', null, planName || 'Antigravity'),
+          updatedLabel ? h('span', null, t('quotaUpdatedAt', { at: updatedLabel })) : h('span')));
+      return createPortal && typeof document !== 'undefined' && document.body ? createPortal(card, document.body) : card;
+    }
 
     function QuotaCard({ t, sessionId, model, running }) {
       const [data, setData] = React.useState(() => quotaCache);
       const [error, setError] = React.useState();
       const [loading, setLoading] = React.useState(false);
+      const [hovered, setHovered] = React.useState(null);
       const alive = React.useRef(true);
+      const closeTimer = React.useRef(null);
       const prevRun = React.useRef({ sessionId, running });
       React.useEffect(() => {
         alive.current = true;
-        return () => { alive.current = false; };
+        return () => {
+          alive.current = false;
+          if (closeTimer.current) clearTimeout(closeTimer.current);
+        };
       }, []);
+      const cancelClose = React.useCallback(() => {
+        if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
+      }, []);
+      const scheduleClose = React.useCallback(() => {
+        cancelClose();
+        closeTimer.current = setTimeout(() => {
+          closeTimer.current = null;
+          if (alive.current) setHovered(null);
+        }, 140);
+      }, [cancelClose]);
+      const openHover = React.useCallback((group, anchorEl) => {
+        cancelClose();
+        setHovered({ group, anchorEl });
+      }, [cancelClose]);
       const load = React.useCallback(({ force = false, maxAge = QUOTA_MOUNT_TTL_MS } = {}) => {
         const now = Date.now();
         if (!force) {
@@ -414,39 +539,69 @@ window.__ModuleLoader__.load({
       }, []);
       React.useEffect(() => {
         load({ force: false, maxAge: QUOTA_MOUNT_TTL_MS });
+        if (!quotaPlanName) {
+          void request('status').then(snapshot => { if (snapshot?.tier) setQuotaPlan(snapshot.tier); }, () => {});
+        }
       }, [load]);
       React.useEffect(() => {
         const prev = prevRun.current;
         prevRun.current = { sessionId, running };
         if (prev.sessionId !== sessionId || !prev.running || running) return undefined;
-        const timer = setTimeout(() => load({ force: false, maxAge: QUOTA_TURN_THROTTLE_MS }), QUOTA_TURN_DELAY_MS);
+        const timer = setTimeout(() => {
+          if (!quotaPlanName) {
+            void request('status').then(snapshot => { if (snapshot?.tier) setQuotaPlan(snapshot.tier); }, () => {});
+          }
+          load({ force: false, maxAge: QUOTA_TURN_THROTTLE_MS });
+        }, QUOTA_TURN_DELAY_MS);
         return () => clearTimeout(timer);
       }, [sessionId, running, load]);
       const current = /gemini/i.test(model ?? '') ? 'gemini' : /claude|gpt|opus|sonnet/i.test(model ?? '') ? 'claudeGpt' : undefined;
       const rows = data?.rows ?? [];
+      const planName = data?.tier || quotaPlanName;
       const refreshBtn = h('button', { type: 'button', className: 'dagy-qp-btn', title: t('quotaRefresh'), 'aria-label': t('quotaRefresh'), disabled: loading, ...(loading ? { 'data-busy': '' } : {}), onClick: () => load({ force: true }) },
         h('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
           h('path', { d: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7' })));
       const updatedLabel = data?.at ? new Date(data.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-      return h('div', { className: 'dagy-qp', role: 'group', 'aria-label': t('quotaLabel') },
+      const grouped = ['gemini', 'claudeGpt'].map(group => ({
+        group,
+        items: rows.filter(row => row.group === group).sort((a, b) => (a.period === 'week') - (b.period === 'week')),
+      })).filter(entry => entry.items.length > 0);
+      const hoveredEntry = hovered && grouped.find(entry => entry.group === hovered.group);
+      return h('div', { className: 'dagy-qp', role: 'group', 'aria-label': planName || t('quotaLabel') },
         h('style', null, quotaCss),
-        !!rows.length && ['gemini', 'claudeGpt'].map(group => {
-          const items = rows.filter(row => row.group === group).sort((a, b) => (a.period === 'week') - (b.period === 'week'));
-          if (!items.length) return null;
-          return h('div', { key: group, className: 'dagy-qp-group', ...(current && current !== group ? { 'data-dim': '' } : {}) },
-            h('span', { className: 'dagy-qp-name' }, t(group === 'gemini' ? 'gemini' : 'claudeGpt').replace(/ ?(模型|models)$/i, '')),
-            h('div', { className: 'dagy-qp-grid' },
-              items.map(row => {
-                const color = quotaColor(row.remaining);
-                const pct = Math.max(0, Math.min(100, Number(row.remaining) || 0));
-                const tip = `${t(row.period === 'week' ? 'week' : 'fiveHours')} · ${Date.parse(row.resetAt) > 0 ? t('reset', { at: new Date(row.resetAt).toLocaleString() }) : t('resetUnused')}`;
-                return h('div', { key: row.period, className: 'dagy-qp-item', title: tip },
-                  h('div', { className: 'dagy-qp-row' },
-                    h('span', { className: 'dagy-qp-period' }, t(row.period === 'week' ? 'quotaWeek' : 'quotaHour')),
-                    h('span', { className: 'dagy-qp-num', style: { color } }, `${row.remaining}%`)),
-                  h('div', { className: 'dagy-qp-track', 'aria-hidden': true },
-                    h('div', { className: 'dagy-qp-fill', style: { width: `${pct}%`, background: color } })));
-              })));
+        !!grouped.length && h('div', { className: 'dagy-qp-list' },
+          grouped.map(({ group, items }) => {
+            const isOpen = hovered?.group === group;
+            return h('div', {
+              key: group,
+              className: 'dagy-qp-rowbtn',
+              role: 'button',
+              tabIndex: 0,
+              'aria-expanded': isOpen,
+              ...(current && current !== group ? { 'data-dim': '' } : {}),
+              ...(isOpen ? { 'data-open': '' } : {}),
+              onMouseEnter: event => openHover(group, event.currentTarget),
+              onMouseLeave: scheduleClose,
+              onFocus: event => openHover(group, event.currentTarget),
+              onBlur: scheduleClose,
+              onKeyDown: event => { if (event.key === 'Escape') { cancelClose(); setHovered(null); } },
+            },
+              h('span', { className: 'dagy-qp-name' }, t(group === 'gemini' ? 'gemini' : 'claudeGpt').replace(/ ?(模型|models)$/i, '')),
+              h('span', { className: 'dagy-qp-vals' },
+                items.map(row => h('span', { key: row.period, className: 'dagy-qp-pair' },
+                  h('span', { className: 'dagy-qp-period' }, t(row.period === 'week' ? 'quotaWeekShort' : 'quotaHourShort')),
+                  h('span', { className: 'dagy-qp-num', style: { color: quotaColor(row.remaining) } }, `${row.remaining}%`)))));
+          })),
+        hoveredEntry && h(QuotaHoverCard, {
+          t,
+          group: hoveredEntry.group,
+          items: hoveredEntry.items,
+          active: current === hoveredEntry.group,
+          planName,
+          updatedLabel,
+          anchorEl: hovered.anchorEl,
+          onEnter: cancelClose,
+          onLeave: scheduleClose,
         }),
         h('div', { className: 'dagy-qp-bar' },
           error ? h('span', { className: 'dagy-qp-err', role: 'alert', title: error }, t('quotaFailed'))
@@ -558,13 +713,36 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock', id: `${NS}-link`, order: 20, locale: NS,
         }, LinkBanner));
-        ctx.slots.inject('conversation.session.panel.section', () => {
+        let quotaSectionDispose = null;
+        let quotaSectionReady = false;
+        function mountQuotaSection() {
+          quotaSectionDispose?.();
+          quotaSectionDispose = null;
           try {
-            return ctx.slots.register({
-              name: 'conversation.session.panel.section', id: `${NS}-quota`, order: 20, locale: NS, label: () => t('quotaSection'),
+            quotaSectionDispose = ctx.slots.register({
+              name: 'conversation.session.panel.section', id: `${NS}-quota`, order: 20, locale: NS, label: () => quotaPlanName || t('quotaSection'),
             }, QuotaSection);
-          } catch { return () => {}; }
+          } catch { quotaSectionDispose = null; }
+        }
+        onQuotaPlanChange = () => { if (quotaSectionReady) mountQuotaSection(); };
+        ctx.effect(() => () => {
+          onQuotaPlanChange = null;
+          quotaSectionReady = false;
+          quotaSectionDispose?.();
+          quotaSectionDispose = null;
         });
+        ctx.slots.inject('conversation.session.panel.section', () => {
+          quotaSectionReady = true;
+          mountQuotaSection();
+          return () => {
+            quotaSectionReady = false;
+            quotaSectionDispose?.();
+            quotaSectionDispose = null;
+          };
+        });
+        void request('status').then(snapshot => {
+          if (snapshot?.tier) setQuotaPlan(snapshot.tier);
+        }, () => {});
       },
     };
   },

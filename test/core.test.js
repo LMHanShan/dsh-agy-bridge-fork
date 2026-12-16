@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addUsage, frameReader } from '../acp.js';
+import { addUsage, extractTier, frameReader } from '../acp.js';
 import { AgyAdapter, UNSUPPORTED_JSON_FLAG, UNSUPPORTED_USAGE_SUBCOMMAND, normalizeSettings } from '../adapter.js';
 import { createPermissionBridge } from '../permission.js';
 import { LinkFixer, describeSteps, describeTool, elicitationQuestions, elicitationResult, failureOf, modelModalities, modelRoute, parseModels, parseQuota, parseQuotaJson, planPrompt, renderHistory, tokenUsage, validateHiddenModels } from '../model.js';
@@ -775,4 +775,15 @@ test('agy finishing with its own executor error is a failed turn, not an answer,
   const record = adapter.records.get('k');
   assert.deepEqual([record.sessionId, record.dirty, record.partial, record.reply], ['agy-session', false, true, undefined]);
   assert.deepEqual([planPrompt(messages, record).reuse, planPrompt(messages, record).text], [true, 'go on']);
+});
+
+test('extractTier reads subscription plan metadata from ACP _meta and adapter persists it', async () => {
+  assert.deepEqual(extractTier({ _meta: { antigravity: { tier: { name: 'Google AI Pro', id: 'g1-pro-tier' } } } }), { name: 'Google AI Pro', id: 'g1-pro-tier' });
+  assert.deepEqual(extractTier({ _meta: { antigravity: { tier: 'Google AI Ultra' } } }), { name: 'Google AI Ultra', id: null });
+  assert.equal(extractTier({ _meta: { antigravity: { tier: true } } }), null);
+  assert.equal(extractTier({}), null);
+  const adapter = new AgyAdapter({ directory: '.', settings: { showToolActivity: true }, records: {}, tier: { name: 'Google AI Pro', id: 'g1-pro-tier' } });
+  assert.equal(adapter.tier?.name, 'Google AI Pro');
+  await adapter.configure({ executable: '/custom/agy', showToolActivity: true, hiddenModels: [] }, async () => {});
+  assert.equal(adapter.tier, null);
 });

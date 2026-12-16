@@ -29,6 +29,7 @@ export async function apply(ctx, config = {}) {
   const adapter = new AgyAdapter({
     directory, settings,
     records: await readJson(path.join(directory, 'sessions.json'), {}),
+    tier: await readJson(path.join(directory, 'tier.json'), null),
     getAgent: id => ctx.agents.get(id),
     cwdOf: agent => ctx.workingDirectory.get(agent.session),
     ask: createPermissionBridge(ctx, { getSettings: () => adapter.settings }),
@@ -186,6 +187,7 @@ export async function apply(ctx, config = {}) {
   }
   mount('status', () => ({
     settings: adapter.settings, process: adapter.processState, resolvedExecutable: adapter.binary(),
+    tier: adapter.tier?.name ?? null,
     version: cachedVersion ?? null, quota: cachedQuota ?? null, models: panelModels() ?? null,
   }));
   mount('version', async () => {
@@ -196,7 +198,7 @@ export async function apply(ctx, config = {}) {
   });
   mount('quota', async () => {
     const executable = adapter.binary();
-    const item = { value: await adapter.quota(), updatedAt: Date.now() };
+    const item = { value: await adapter.quota(), tier: adapter.tier?.name ?? null, updatedAt: Date.now() };
     if (executable === adapter.binary()) cachedQuota = item;
     return item;
   });

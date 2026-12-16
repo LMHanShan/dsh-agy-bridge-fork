@@ -36,6 +36,15 @@ export class AcpError extends Error {
   }
 }
 
+export function extractTier(payload) {
+  const raw = payload?._meta?.antigravity?.tier ?? payload?.meta?.antigravity?.tier;
+  if (typeof raw === 'string' && raw.trim()) return { name: raw.trim(), id: null };
+  if (raw && typeof raw === 'object' && typeof raw.name === 'string' && raw.name.trim()) {
+    return { name: raw.name.trim(), id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : null };
+  }
+  return null;
+}
+
 export class AcpClient {
   nextId = 0;
   pending = new Map();
@@ -43,10 +52,13 @@ export class AcpClient {
   sessionInfo = new Map();
   onPermission = new Map();
   onElicit = new Map();
+  tier = null;
+  onTier = null;
   stderr = '';
   failure = null;
 
-  constructor(file, { cwd = tmpdir() } = {}) {
+  constructor(file, { cwd = tmpdir(), onTier = null } = {}) {
+    this.onTier = onTier;
     this.child = spawn(file, ['acp'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
     const read = frameReader(frame => this.receive(frame));
     this.child.stdout.on('data', bytes => {
@@ -82,10 +94,18 @@ export class AcpClient {
     return this.closed;
   }
 
+  captureTier(payload) {
+    const tier = extractTier(payload);
+    if (!tier || (this.tier?.name === tier.name && this.tier?.id === tier.id)) return;
+    this.tier = tier;
+    try { this.onTier?.(tier); } catch {}
+  }
+
   async initialize() {
-    const result = await this.request('initialize', { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} } } });
+    const result = await this.request('initialize', { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} }, _meta: { antigravity: { tier: true } } } });
     if (result.protocolVersion !== 1) throw new Error(`agy ACP protocol version ${result.protocolVersion} is unsupported`);
     this.capabilities = result.agentCapabilities ?? {};
+    this.captureTier(result);
     return result;
   }
 
@@ -123,6 +143,8 @@ export class AcpClient {
       if (Object.hasOwn(frame, 'id')) void this.answerRequest(frame);
       else if (frame.method === 'session/update') {
         const { sessionId, update } = frame.params;
+        this.captureTier(frame.params);
+        this.captureTier(update);
         const meta = this.sessionInfo.get(sessionId) ?? {};
         if (update.sessionUpdate === 'available_commands_update') meta.commands = update.availableCommands;
         if (update.sessionUpdate === 'current_mode_update') meta.mode = update.currentModeId;
@@ -132,13 +154,18 @@ export class AcpClient {
         }
         this.sessionInfo.set(sessionId, meta);
         for (const listener of this.listeners.get(sessionId) ?? []) listener(update);
+      } else {
+        this.captureTier(frame.params);
       }
       return;
     }
     const entry = this.pending.get(frame.id);
     if (entry) {
       if (frame.error) entry.reject(new AcpError(frame.error));
-      else if (Object.hasOwn(frame, 'result')) entry.resolve(frame.result);
+      else if (Object.hasOwn(frame, 'result')) {
+        this.captureTier(frame.result);
+        entry.resolve(frame.result);
+      }
       else throw new Error('ACP reply lacks result or error');
     }
   }

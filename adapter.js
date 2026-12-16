@@ -99,18 +99,32 @@ export class AgyAdapter {
   modelCache = null;
   modelUpdatedAt = null;
   modelLookup = null;
+  tier = null;
   saveQueue = Promise.resolve();
   disposed = false;
 
-  constructor({ directory, settings, records, getAgent, cwdOf, ask, askUser, attachments }) {
+  constructor({ directory, settings, records, tier = null, getAgent, cwdOf, ask, askUser, attachments }) {
     this.mappingFile = path.join(directory, 'sessions.json');
+    this.tierFile = path.join(directory, 'tier.json');
     this.settings = normalizeSettings(settings);
     this.records = new Map(Object.entries(records));
+    if (tier && typeof tier.name === 'string' && tier.name.trim() && (!tier.executable || tier.executable === this.binary())) {
+      this.tier = { name: tier.name.trim(), id: typeof tier.id === 'string' ? tier.id : null, executable: tier.executable ?? this.binary(), updatedAt: tier.updatedAt ?? null };
+    }
     this.getAgent = getAgent;
     this.cwdOf = cwdOf;
     this.ask = ask;
     this.askUser = askUser;
     this.attachments = attachments;
+  }
+
+  recordTier(tier) {
+    if (!tier?.name || typeof tier.name !== 'string' || !tier.name.trim()) return;
+    const next = { name: tier.name.trim(), id: typeof tier.id === 'string' && tier.id.trim() ? tier.id.trim() : null, executable: this.binary(), updatedAt: Date.now() };
+    if (this.tier?.name === next.name && this.tier?.id === next.id && this.tier?.executable === next.executable) return;
+    this.tier = next;
+    const pending = this.saveQueue.then(() => writeJson(this.tierFile, next));
+    this.saveQueue = pending.catch(() => {});
   }
 
   binary() {
@@ -135,6 +149,7 @@ export class AgyAdapter {
       this.modelCache = null;
       this.modelUpdatedAt = null;
       this.modelLookup = null;
+      this.tier = null;
     }
   }
 
@@ -159,7 +174,7 @@ export class AgyAdapter {
     if (this.starting) return this.starting;
     if (this.client && !this.client.failure) return this.client;
     this.opened.clear();
-    const client = new AcpClient(this.binary());
+    const client = new AcpClient(this.binary(), { onTier: tier => this.recordTier(tier) });
     this.client = client;
     const start = client.initialize().then(() => client, async error => { await client.dispose(error); throw error; });
     this.starting = start;
@@ -287,7 +302,14 @@ export class AgyAdapter {
     const bin = this.binary();
     const opts = cwd ? { cwd } : undefined;
     try {
-      return parseQuotaJson(await runAgy(bin, ['usage', '--json'], opts));
+      const raw = await runAgy(bin, ['usage', '--json'], opts);
+      try {
+        const parsed = JSON.parse(raw);
+        const rawTier = parsed?.command?.data?.tier ?? parsed?._meta?.antigravity?.tier;
+        if (typeof rawTier === 'string' && rawTier.trim()) this.recordTier({ name: rawTier.trim(), id: null });
+        else if (rawTier && typeof rawTier === 'object' && typeof rawTier.name === 'string' && rawTier.name.trim()) this.recordTier(rawTier);
+      } catch {}
+      return parseQuotaJson(raw);
     } catch (error) {
       const message = error?.message || '';
       if (UNSUPPORTED_JSON_FLAG.test(message) || error?.code === 'INVALID_JSON') {
