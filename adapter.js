@@ -1,7 +1,7 @@
 // Process and per-session mappings. No DSH packages are needed to drive ACP.
 import { accessSync, constants } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { AcpClient, extractTier, prompt, runAgy, textBlock } from './acp.js';
 import { LinkFixer, MODES, describeSteps, describeTool, stepsToTodos, todoSummary, PROVIDER_NAME, failureOf, elicitationQuestions, elicitationResult, messageText, modelModalities, modelRoute, parseModels, parseQuota, parseQuotaJson, permissionDescription, planPrompt, tokenUsage, visibleModels } from './model.js';
@@ -14,6 +14,8 @@ const errorFinish = (code, message) => ({ kind: 'error', failure: { code, messag
 // agy sometimes completes the prompt with its own fatal error as the answer text instead of failing the request.
 const upstreamFailure = text => /^⚠?\s*failed to construct executor:\s*(.+)$/i.exec(text.trim())?.[1];
 const invalid = message => Object.assign(new Error(message), { code: 'INVALID_REQUEST' });
+// dsh-advisor's cache-affinity key for its one-shot review of a DSH conversation.
+const ADVISOR_SUFFIX = ':advisor';
 const defaultBinaries = process.platform === 'win32'
   ? [
       path.join(process.env.LOCALAPPDATA || path.join(homedir(), 'AppData', 'Local'), 'agy', 'bin', 'agy.exe'),
@@ -489,16 +491,25 @@ export class AgyAdapter {
     const modelId = resolved.slug(options.reasoningEffort);
     const showToolActivity = this.settings.showToolActivity;
     const key = options.sessionId;
-    const agent = key && this.getAgent(key);
-    const auxiliary = !!options.purpose || !key;
     // DSH's background requests (titles, compaction) would each open a throwaway agy session and spend quota.
-    if (auxiliary) return errorFinish('INVALID_REQUEST', 'agy 不处理 DSH 的后台辅助请求（如标题、压缩），以免悄悄新建 agy 会话。');
-    if (!auxiliary && !agent) throw invalid('无法找到对应的 DSH 会话工作目录。');
-    const cwd = agent ? this.cwdOf(agent) : tmpdir();
-    const old = auxiliary ? undefined : this.records.get(key);
+    if (options.purpose || !key) return errorFinish('INVALID_REQUEST', 'agy 不处理 DSH 的后台辅助请求（如标题、压缩），以免悄悄新建 agy 会话。');
+    // dsh-advisor passes `${sessionId}:advisor` as a cache-affinity key, not as a DSH agent id.
+    // Resolve only its owning conversation for the working directory. The review gets its own
+    // temporary session so it cannot reuse, persist into, or steer the main agy conversation.
+    const isolated = key.endsWith(ADVISOR_SUFFIX);
+    const agent = this.getAgent(isolated ? key.slice(0, -ADVISOR_SUFFIX.length) : key);
+    if (!agent) throw invalid('无法找到对应的 DSH 会话工作目录。');
+    const cwd = this.cwdOf(agent);
+    const old = isolated ? undefined : this.records.get(key);
     const matching = old?.sessionId && old.cwd === cwd && old.executable === this.binary();
     const rebuild = !!old?.rebuildOk;
-    const plan = forceNew => planPrompt(options.messages, old, { purpose: options.purpose, system: options.system, forceNew });
+    // The advisor's `system` is its review instruction, not DSH's main system prompt. Its one user message
+    // is a synthetic transcript wrapper, not a DSH user message: mark it as caller content so the main-chat
+    // DSH_INTERNAL_KINDS/DSH_FRAMING filter does not discard the very transcript it asks the advisor to review.
+    // `purpose` wraps the instruction and renders the whole transcript into a fresh session.
+    const purpose = isolated ? 'advisor' : undefined;
+    const messages = isolated ? options.messages.map(message => ({ ...message, source: { ...message.source, kind: 'user' } })) : options.messages;
+    const plan = forceNew => planPrompt(messages, old, { purpose, system: options.system, forceNew });
     let request = plan(!matching || rebuild);
     if (old?.sessionId && !rebuild) {
       const why = !matching ? this.unmatchedReason(old, cwd)
@@ -506,7 +517,7 @@ export class AgyAdapter {
       if (why) return this.brokenFinish(await this.markBroken(key, why));
     }
     if (request.error) return errorFinish('INVALID_REQUEST', request.error);
-    if (request.steered && !auxiliary) {
+    if (request.steered && !isolated) {
       // Everything new was already steered into the previous turn; there is nothing left to send.
       await this.save(key, { ...request.cursor, dirty: false, partial: false, reply: '', steered: undefined });
       return { kind: 'stop' };
@@ -514,14 +525,17 @@ export class AgyAdapter {
     if (!request.text && !request.images?.length) return errorFinish('INVALID_REQUEST', '没有可发送给 agy 的新用户消息；未重复执行上一轮。');
     signal.throwIfAborted();
     const client = await this.acquire();
-    let session = await this.open(client, cwd, auxiliary ? undefined : matching ? old : old ? { mode: old.mode } : undefined, request.reuse, signal);
+    let session = await this.open(client, cwd, isolated ? undefined : matching ? old : old ? { mode: old.mode } : undefined, request.reuse, signal);
     if (!session) {
       if (old?.sessionId && !rebuild) return this.brokenFinish(await this.markBroken(key, 'agy 里已找不到这个会话（可能已被删除）'));
       request = plan(true);
       if (request.error) return errorFinish('INVALID_REQUEST', request.error);
       session = await this.open(client, cwd, { mode: old?.mode }, false, signal);
     }
-    if (!auxiliary) this.active.set(key, { client, session });
+    // An advisory review must not edit the workspace or interrupt the user: use agy's read-only
+    // plan mode when offered, and the undefined permission agent below denies anything it still asks.
+    if (isolated && session.modes?.includes('plan')) await this.setAcpMode(client, session, 'plan');
+    if (!isolated) this.active.set(key, { client, session });
     else this.active.set(session.id, { client, session });
     const seen = new Map();
     let reply = '';
@@ -529,7 +543,7 @@ export class AgyAdapter {
     let delivered = false;
     let current;
     // Where the session stood before this turn touched the record: restored if the message never reached agy.
-    const before = !auxiliary && request.reuse && old ? { ids: old.ids, last: old.last, dirty: old.dirty, partial: old.partial, reply: old.reply, steered: old.steered } : undefined;
+    const before = !isolated && request.reuse && old ? { ids: old.ids, last: old.last, dirty: old.dirty, partial: old.partial, reply: old.reply, steered: old.steered } : undefined;
     try {
       signal.throwIfAborted();
       // Everything that can fail locally (reading images) happens before the record is marked in-flight.
@@ -541,7 +555,7 @@ export class AgyAdapter {
         session.model = modelId;
       }
       signal.throwIfAborted();
-      if (!auxiliary) await this.save(key, { sessionId: session.id, cwd, executable: this.binary(), ...request.cursor, dirty: true, partial: false, reply: undefined, broken: undefined, rebuildOk: undefined });
+      if (!isolated) await this.save(key, { sessionId: session.id, cwd, executable: this.binary(), ...request.cursor, dirty: true, partial: false, reply: undefined, broken: undefined, rebuildOk: undefined });
       // Each run of thought, tool activity, or answer text becomes its own block, in arrival order.
       let kind;
       let index = -1;
@@ -567,14 +581,14 @@ export class AgyAdapter {
       };
       // agy's own task list goes into DSH's: a todo/write snapshot on the owning agent's session.
       const syncTodos = todos => {
-        if (auxiliary || typeof agent?.session?.append !== 'function') return false;
+        if (isolated || typeof agent?.session?.append !== 'function') return false;
         try { agent.session.append('todo/write', { todos }); return true; } catch { return false; }
       };
       let contextUsed;
       const interrupt = new AbortController();
       const turn = { client, sessionId: session.id, steers: [], steered: new Set(), asking: 0, note: toolNote };
       current = turn;
-      if (!auxiliary) { this.interrupts.set(key, interrupt); this.turns.set(key, turn); }
+      if (!isolated) { this.interrupts.set(key, interrupt); this.turns.set(key, turn); }
       // prompt() checks this same signal synchronously first, so once it passes the message is on its way to agy.
       const promptSignal = AbortSignal.any([signal, interrupt.signal]);
       promptSignal.throwIfAborted();
@@ -584,7 +598,7 @@ export class AgyAdapter {
         steers: turn.steers,
         elicit: async (params, elicitSignal) => {
           const form = params.mode === 'form' || !params.mode ? elicitationQuestions(params) : undefined;
-          if (!form || !this.askUser || auxiliary) return { action: 'decline' };
+          if (!form || !this.askUser || isolated) return { action: 'decline' };
           turn.asking += 1;
           try {
             const answer = await this.askUser(agent, form.questions, elicitSignal);
@@ -635,7 +649,7 @@ export class AgyAdapter {
           turn.asking += 1;
           try { return await (async () => {
           try {
-            const decision = await this.ask(auxiliary ? undefined : agent, { title, detail, options, toolName: upstream.name, cwd, toolCall: upstream }, permissionSignal);
+            const decision = await this.ask(isolated ? undefined : agent, { title, detail, options, toolName: upstream.name, cwd, toolCall: upstream }, permissionSignal);
             if (permissionSignal.aborted) return { outcome: 'cancelled' };
             if (decision) {
               // With tool lines shown, an auto-allow notice only repeats the line above it.
@@ -658,7 +672,7 @@ export class AgyAdapter {
       if (usage) emit({ type: 'usage', usage });
       // A normal stop lets DSH claim the queued message as the next step of this turn.
       if (interrupted) {
-        if (!auxiliary) await this.save(key, { dirty: false, reply, steered: [...turn.steered] });
+        if (!isolated) await this.save(key, { dirty: false, reply, steered: [...turn.steered] });
         return { kind: 'stop' };
       }
       if (signal.aborted || result.stopReason === 'cancelled') return abortFinish();
@@ -668,18 +682,18 @@ export class AgyAdapter {
       // Reported as a failure, not an answer: the user's request never ran, and the next message retries it in place.
       const broken = upstreamFailure(reply);
       if (broken) return errorFinish('UPSTREAM_ERROR', `agy 自己报错：${broken}。这是 agy 侧的问题（模型目录或服务端），不是对话内容；消息已进入 agy 会话但没有回答。稍后重新发送会在同一会话重试，也可以在 DSH 里换一个 agy 模型再试。`);
-      if (!auxiliary) await this.save(key, { dirty: false, reply, steered: [...turn.steered] });
+      if (!isolated) await this.save(key, { dirty: false, reply, steered: [...turn.steered] });
       return { kind: 'stop' };
     } finally {
       // Stopped or failed after agy got the message: keep the same agy session for the next message.
-      if (!auxiliary && this.records.get(key)?.dirty) {
+      if (!isolated && this.records.get(key)?.dirty) {
         if (delivered) await this.save(key, { dirty: false, partial: true, reply: undefined, steered: [...(current?.steered ?? [])] });
         // agy never got this message: put the cursor back so the next message sends it (and what came with it) to the same session.
         else if (before) await this.save(key, before);
       }
-      if (!auxiliary) { this.interrupts.delete(key); this.turns.delete(key); }
-      this.active.delete(auxiliary ? session.id : key);
-      if (auxiliary) await this.close(client, session.id);
+      if (!isolated) { this.interrupts.delete(key); this.turns.delete(key); }
+      this.active.delete(isolated ? session.id : key);
+      if (isolated) await this.close(client, session.id);
     }
   }
 

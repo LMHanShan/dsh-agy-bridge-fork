@@ -739,6 +739,89 @@ test('an agy session that has disappeared is reported, not replaced; DSH backgro
   assert.equal(acquired, false);
 });
 
+test('dsh-advisor alias runs in a fresh plan-mode session without main-session side effects', async () => {
+  const appended = [];
+  const agent = { id: 'main', session: { header: {}, append: (...args) => appended.push(args) } };
+  const askAgents = [];
+  const opens = [];
+  const closed = [];
+  const calls = [];
+  let update;
+  const adapter = new AgyAdapter({
+    directory: '.', settings: { showToolActivity: true }, records: {},
+    getAgent: id => { assert.equal(id, 'main'); return agent; },
+    cwdOf: who => { assert.equal(who, agent); return 'E:/work'; },
+    ask: async who => { askAgents.push(who); return undefined; },
+    askUser: async () => { throw new Error('advisor must not ask the user'); },
+  });
+  adapter.modelCache = models;
+  adapter.records.set('main', { sentinel: true });
+  adapter.save = async (key) => { throw new Error('advisor must not save ' + key); };
+  const permissions = [];
+  const client = {
+    sessionInfo: new Map(), onPermission: new Map(), onElicit: new Map(),
+    subscribe(_id, listener) { update = listener; return () => {}; },
+    async request(method, params) {
+      calls.push([method, params]);
+      if (method !== 'session/prompt') return {};
+      update({ sessionUpdate: 'tool_call', toolCallId: 'steps', name: 'update_steps', title: 'Run update_steps', status: 'in_progress', rawInput: { steps: [{ status: 'in_progress', title: 'review' }] } });
+      const permission = client.onPermission.get(params.sessionId);
+      assert.equal(typeof permission, 'function');
+      permissions.push(await permission({
+        toolCall: { toolCallId: 'edit', title: 'Write file', name: 'write_file', rawInput: { Path: 'a.txt' } },
+        options: [{ kind: 'reject_once', optionId: 'deny' }, { kind: 'allow_once', optionId: 'allow' }],
+      }));
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '建议：先补回归测试。' } });
+      return { stopReason: 'end_turn' };
+    },
+  };
+  // The real open() returns the ACP modes; plan is offered for an advisory session.
+  adapter.open = async (_client, cwd, record, reuse) => { opens.push({ cwd, record, reuse }); return { id: 'review-session', model: 'gemini-4-neon-medium', modes: ['default', 'plan'] }; };
+  adapter.close = async (_client, id) => { closed.push(id); };
+  adapter.acquire = async () => client;
+  // Real dsh-advisor payload: one synthetic user message with no source. It embeds DSH system text
+  // that the bridge's main-conversation filter would normally reject as DSH framing.
+  const payloadText = '<transcript>\n<system-reminder>Current working directory: E:/work</system-reminder>\nUser: 请复核这份结论。\n</transcript>';
+  const reviewPayload = { role: 'user', content: [{ type: 'text', text: payloadText }] };
+  const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+  const chunks = await Array.fromAsync(prepared.stream({
+    model: 'gemini-4-neon', reasoningEffort: 'medium', sessionId: 'main:advisor', signal: new AbortController().signal,
+    system: '你是独立顾问。只给建议，不改文件。',
+    messages: [reviewPayload],
+  }));
+  const prompt = calls.find(([method]) => method === 'session/prompt');
+  assert.ok(prompt, 'the review reaches agy via session/prompt');
+  const promptText = prompt[1].prompt.map(block => block.text ?? '').join('');
+  assert.match(promptText, /^\[任务指令\]\n你是独立顾问。只给建议，不改文件。\n\[\/任务指令\]\n\nUser:\n<transcript>\n<system-reminder>Current working directory: E:\/work<\/system-reminder>[\s\S]*请复核这份结论。[\s\S]*<\/transcript>$/);
+  assert.deepEqual(reviewPayload, { role: 'user', content: [{ type: 'text', text: payloadText }] }, 'caller payload is not mutated');
+  assert.deepEqual(calls.map(([method]) => method), ['session/set_mode', 'session/prompt']);
+  assert.deepEqual(calls[0][1], { sessionId: 'review-session', modeId: 'plan' });
+  assert.deepEqual(opens, [{ cwd: 'E:/work', record: undefined, reuse: false }]);
+  assert.deepEqual(closed, ['review-session']);
+  assert.deepEqual(permissions, [{ outcome: 'selected', optionId: 'deny' }]);
+  assert.deepEqual(askAgents, [undefined]);
+  assert.deepEqual(appended, [], 'advisor todos never touch the main session');
+  assert.deepEqual(adapter.records.get('main'), { sentinel: true });
+  assert.equal(adapter.records.has('main:advisor'), false);
+  assert.equal(adapter.active.size, 0);
+  assert.equal(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '建议：先补回归测试。');
+  assert.equal(chunks.at(-1).reason.kind, 'stop');
+});
+
+test('an advisor alias without its owning conversation still fails closed before creating a session', async () => {
+  for (const sessionId of ['ghost:advisor', 'ghost']) {
+    const adapter = new AgyAdapter({ directory: '.', settings: {}, records: {}, getAgent: () => undefined, cwdOf: () => { throw new Error('must not read cwd'); } });
+    adapter.modelCache = models;
+    let acquired = false;
+    adapter.acquire = async () => { acquired = true; throw new Error('must not acquire'); };
+    const prepared = await adapter.prepareCall('agy', 'gemini-4-neon');
+    const chunks = await Array.fromAsync(prepared.stream({ model: 'gemini-4-neon', reasoningEffort: 'medium', sessionId, messages: [user('u', 'hello')] }));
+    assert.equal(chunks.at(-1).reason.kind, 'error');
+    assert.equal(chunks.at(-1).reason.failure.message, '无法找到对应的 DSH 会话工作目录。');
+    assert.equal(acquired, false);
+  }
+});
+
 test('a healthy session is continued without any rebuild prompt', async () => {
   const h = rebuildHarness({});
   const chunks = await h.run(h.messages);
