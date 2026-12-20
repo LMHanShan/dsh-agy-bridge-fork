@@ -442,7 +442,8 @@ export function createPermissionBridge(ctx, timeoutOrOptions = 120_000) {
       const presets = ctx.get('permissionPresets');
       const approval = ctx.get('approval');
       const once = byKind(options, 'allow_once');
-      if (once && presets?.current(agent.session) === 'danger-full-access'
+      const currentPreset = presets?.current(agent.session);
+      if (once && currentPreset === 'danger-full-access'
         && presets.resolve('danger-full-access').approval === 'never') {
         // Native "never" means deny inside DSH's SDK; an explicit Full access
         // preset expresses the user's choice for this external bridge only.
@@ -455,9 +456,13 @@ export function createPermissionBridge(ctx, timeoutOrOptions = 120_000) {
           agent, toolName: `agy: ${toolName || title}`, reason: `agy 请求权限：${subject}`,
           displayReason: { en: `agy requests permission: ${subject}`, zh: `agy 请求权限：${subject}` }, signal: deadline,
         };
-        // An ordinary approval card has two actions. Reuse it only when both
-        // options have exact one-shot equivalents, otherwise preserve them all.
-        const state = options.length === 2 && once && byKind(options, 'reject_once') ? undefined : { title, detail, options };
+        // Under auto-approve (dsh-approval-gate), skip the prepended extended
+        // question-card intercept so the request reaches the gate waterfall;
+        // approvalDecision still maps allowed-once/rejected strictly to one-shot options.
+        const hasOneShotPair = Boolean(once && byKind(options, 'reject_once'));
+        const state = (currentPreset === 'auto-approve' && hasOneShotPair) || (options.length === 2 && hasOneShotPair)
+          ? undefined
+          : { title, detail, options };
         if (state) extended.set(req, state);
         let outcome;
         try { outcome = await approval.request(req); }

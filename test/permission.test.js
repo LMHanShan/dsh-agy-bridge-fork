@@ -80,6 +80,27 @@ test('extended waterfall preserves exact choices; free text and unknown labels n
   }
 });
 
+test('auto-approve preset skips extended question-card intercept so 3/4-option requests reach the gate waterfall', async () => {
+  const asked = [];
+  const { bridge, requests } = fixture({
+    preset: 'auto-approve',
+    native: () => 'allowed-once',
+    questions: request => { asked.push(request); return { answers: [] }; },
+  });
+  const result = await bridge(agent, { ...normal, options: [allow, deny, always] }, signal());
+  assert.deepEqual(result.response, selected('allow'));
+  assert.equal(requests.length, 1);
+  assert.equal(asked.length, 0);
+
+  const denied = fixture({
+    preset: 'auto-approve',
+    native: () => 'rejected',
+    questions: request => { asked.push(request); return { answers: [] }; },
+  });
+  assert.deepEqual((await denied.bridge(agent, { ...normal, options: [allow, deny, always, never] }, signal())).response, selected('deny'));
+  assert.equal(asked.length, 0);
+});
+
 // --- Subagent gateway -------------------------------------------------------
 const workspace = process.cwd();
 const rootParent = { id: 'parent-1', session: { header: { origin: 'main' } } };
